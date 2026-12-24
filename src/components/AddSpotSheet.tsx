@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { Spot } from '../types'
 import { GENRES, REGIONS } from '../types'
-import { leave, useDirty } from '../lib/discard'
+import { replaceDraft } from '../lib/discard'
 import { distSq, fmtDist } from '../lib/geo'
 import { layerOfPref } from '../lib/layerCheck'
 import { fmtDate, guessGenre, today } from '../lib/memoParse'
@@ -33,33 +33,41 @@ function guessRegion(at: { lat: number; lng: number; pref?: string }): string {
  *  長押しで来たときも、検索窓に言葉があれば名前に入っている */
 export interface AddTarget { lat: number; lng: number; name?: string; address?: string; pref?: string; genre?: string }
 
+/** 登録画面に書いた内容。画面を閉じても残せるよう、地図の画面（MapView）が持つ */
+export interface AddDraft { name: string; memo: string; genre: string; region: string; pref: string }
+
+/** 登録画面を開く前の、最初の内容。
+ *  メモの先頭には、今日の日付を入れておく（マイマップでの書き方「2026.12.24どこで知ったか…」に合わせる）。
+ *  都道府県は、候補から来たときは入っている。空なら、登録したあとに座標から調べる */
+export const newDraft = (at: AddTarget): AddDraft => ({
+  name: at.name ?? '', memo: fmtDate(today()), genre: at.genre ?? '', region: guessRegion(at), pref: at.pref ?? '',
+})
+
 /** 新しいスポットを登録する。地図を長押しした場所か、店名検索で選んだ場所 */
-export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
-  at: AddTarget; onClose: () => void; onSaved?: () => void
+export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose, onSaved, panel }: {
+  at: AddTarget
+  draft: AddDraft
+  onChange: (patch: Partial<AddDraft>) => void
+  /** 書いた内容を残したまま、小さいカードに戻す（周辺の地図を見られるように） */
+  onCollapse: () => void
+  /** 登録をやめる・登録し終えた */
+  onClose: () => void
+  onSaved?: () => void
   /** パソコン用: 画面の下からではなく、地図の横の一覧の場所に出す（地図と、押した場所のピンを隠さない） */
   panel?: boolean
 }) {
-  const [name, setName] = useState(at.name ?? '')
-  // メモの先頭には、今日の日付を入れておく（マイマップでの書き方「2026.12.24どこで知ったか…」に合わせる）
-  const [firstMemo] = useState(() => fmtDate(today()))
-  const [memo, setMemo] = useState(firstMemo)
+  const { name, memo, genre, region, pref } = draft
   const nameInput = useRef<HTMLInputElement>(null)
   const memoInput = useRef<HTMLTextAreaElement>(null)
-  const [genre, setGenre] = useState(at.genre ?? '')
-  const [region, setRegion] = useState(() => guessRegion(at))
-  // 都道府県。候補から来たときは入っている。空なら、登録したあとに座標から調べる
-  const [pref, setPref] = useState(at.pref ?? '')
   const spots = useSpots()
   // 二重登録の見張り。名前も場所も同じものが登録済みなら、登録させない（名前を変えれば登録できる）。
   // 近くに似た名前があるだけなら、知らせるにとどめる
   const dup = useMemo(() => findDuplicate({ name, lat: at.lat, lng: at.lng }, spots), [name, at.lat, at.lng, spots])
   const similar = useMemo(() => (dup ? undefined : findRegistered({ name, lat: at.lat, lng: at.lng }, spots)), [dup, name, at.lat, at.lng, spots])
-  // 打ちかけのまま背景などに触れても、黙って捨てない
-  useDirty(name !== (at.name ?? '') || memo !== firstMemo)
-  const close = () => leave(onClose)
-  const openSpot = (id: string) => leave(() => { onClose(); select(id) })
-  const drag = useBottomSheetDrag(close)
-  useBackClose(close)
+  // 登録済みのほうを見に行く。書いた内容は残り、見終わって閉じるとカードに戻る
+  const openSpot = (id: string) => { onCollapse(); select(id) }
+  const drag = useBottomSheetDrag(onCollapse)
+  useBackClose(onCollapse)
   const box = useDialogFocus()
   // 名前が入っていればメモの末尾（日付のすぐ後ろ）から、無ければ名前から書き始められるようにする
   useEffect(() => {
@@ -88,7 +96,7 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
   }
 
   return (
-    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : close} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
+    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : onCollapse} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
       <div
         ref={panel ? undefined : drag.sheetRef}
         className={panel ? 'w-full h-full flex flex-col' : 'w-full max-h-[88%] flex flex-col bg-ink-soft rounded-t-3xl mx-auto max-w-lg'}
@@ -101,10 +109,16 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
           </div>
         )}
         <div className={`overflow-y-auto px-5 pb-6 safe-b space-y-3 ${panel ? 'pt-4' : ''}`}>
-          <h2 className="text-lg font-semibold">{at.address ? 'この場所を登録' : 'ここを登録'}</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">{at.address ? 'この場所を登録' : 'ここを登録'}</h2>
+            <button onClick={onCollapse} className="shrink-0 h-9 px-3 -mr-1 rounded-full bg-ink-card text-sm font-medium text-accent-blue flex items-center gap-1 hover:bg-ink-line">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              {panel ? '一覧へ戻る' : '地図を見る'}
+            </button>
+          </div>
           {at.address && <p className="text-sm text-ink-muted -mt-2 break-words">{at.address}</p>}
           <label className="block text-sm text-ink-muted">名前
-            <input ref={nameInput} value={name} onChange={(e) => setName(e.target.value)} placeholder="お店や場所の名前" className={`${field} mt-1 text-ink-text`} />
+            <input ref={nameInput} value={name} onChange={(e) => onChange({ name: e.target.value })} placeholder="お店や場所の名前" className={`${field} mt-1 text-ink-text`} />
           </label>
           {dup && (
             <div role="alert" className="rounded-xl border border-warn-line bg-warn-bg text-warn-text px-3 py-2.5 text-sm leading-relaxed">
@@ -122,18 +136,18 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
             </div>
           )}
           <label className="block text-sm text-ink-muted">メモ
-            <textarea ref={memoInput} value={memo} onChange={(e) => setMemo(e.target.value)} rows={4} placeholder="どこで知ったか、何が気になったか" className={`${field} mt-1 text-ink-text leading-relaxed`} />
+            <textarea ref={memoInput} value={memo} onChange={(e) => onChange({ memo: e.target.value })} rows={4} placeholder="どこで知ったか、何が気になったか" className={`${field} mt-1 text-ink-text leading-relaxed`} />
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm text-ink-muted">地方（レイヤ）
-              <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${field} mt-1 text-ink-text`}>
+              <select value={region} onChange={(e) => onChange({ region: e.target.value })} className={`${field} mt-1 text-ink-text`}>
                 {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </label>
             <label className="block text-sm text-ink-muted">都道府県
               <select
                 value={pref}
-                onChange={(e) => { setPref(e.target.value); const r = layerOfPref(e.target.value); if (r) setRegion(r) }}
+                onChange={(e) => { const r = layerOfPref(e.target.value); onChange({ pref: e.target.value, ...(r ? { region: r } : {}) }) }}
                 className={`${field} mt-1 text-ink-text`}
               >
                 <option value="">{isPrefLookupOn() ? '登録後に調べる' : '未設定'}</option>
@@ -141,14 +155,14 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
               </select>
             </label>
             <label className="block text-sm text-ink-muted">ジャンル
-              <select value={genre} onChange={(e) => setGenre(e.target.value)} className={`${field} mt-1 text-ink-text`}>
+              <select value={genre} onChange={(e) => onChange({ genre: e.target.value })} className={`${field} mt-1 text-ink-text`}>
                 <option value="">名前から決める</option>
                 {GENRES.map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </label>
           </div>
           <div className="grid grid-cols-2 gap-2 pt-1">
-            <button onClick={close} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
+            <button onClick={() => replaceDraft(onClose)} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
             <button onClick={() => void save()} disabled={!!dup} className="rounded-xl py-3 font-medium text-white bg-accent-blue disabled:opacity-40">登録</button>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { registerSW } from 'virtual:pwa-register'
+import { hasDraft } from './discard'
 
 // アプリの更新。使っている最中に読み込み直すと、選択中のカードや入力中の内容が消えるため、次のどれかで切り替える。
 //  1. 画面下の案内（UpdateBanner）の「更新する」を押したとき
@@ -13,6 +14,7 @@ const listeners = new Set<() => void>()
 
 /** 作業の途中か。重ねた画面・カードの選択中・入力欄に何か入っているとき */
 const isBusy = (): boolean =>
+  hasDraft() ||
   !!document.querySelector('[role="dialog"], [data-working]') ||
   [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox]):not([type=file]), textarea')].some((e) => !e.readOnly && !!e.value)
 

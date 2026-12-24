@@ -169,7 +169,7 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
         {!error && !loading && places.length === 0 && (
           <p className={msg}>{matches.length > 0 || hidden > 0 ? '登録済みのもの以外は、見つかりませんでした。' : '見つかりませんでした。地名を足してみてください。'}</p>
         )}
-        <p className="px-4 pt-1 pb-2.5 text-xs text-ink-muted">選ぶと登録できます。地図の{PRESS}でも、「{query}」の名前で登録できます。</p>
+        <p className="px-4 pt-1 pb-2.5 text-xs text-ink-muted">選ぶと、地図で場所を確かめてから登録できます。地図の{PRESS}でも、「{query}」の名前で登録できます。</p>
       </div>
     )
   }
@@ -203,7 +203,7 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
           <p className={msg}>{matches.length > 0 || hidden > 0 ? '未登録の場所は、ほかに見つかりませんでした。' : '見つかりませんでした。地名を足してみてください。'}</p>
         )}
       </div>
-      <p className="px-4 py-2 text-xs text-ink-muted border-t border-ink-line">「未登録」は選ぶと登録できます。地図の{PRESS}でも、「{query}」の名前で登録できます。</p>
+      <p className="px-4 py-2 text-xs text-ink-muted border-t border-ink-line">「未登録」を選ぶと、場所を確かめてから登録できます。地図の{PRESS}でも、「{query}」の名前で登録できます。</p>
     </div>
   )
 }
