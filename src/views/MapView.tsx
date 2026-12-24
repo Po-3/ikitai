@@ -17,7 +17,7 @@ import { getMe, locate, locateIfAllowed, meAge, useMe, useSpots } from '../lib/s
 import { useIsDark } from '../lib/theme'
 import type { Spot } from '../types'
 import { showToast } from '../lib/toast'
-import { hasGoogleKey } from '../lib/google'
+import { hasGoogleKey, quotaResetAt } from '../lib/google'
 import { getSelected, select, showOnMap, takeSearchAsk, useFlyTick, useSelected } from '../lib/ui'
 import { hasMouse, useIsWide } from '../lib/useWide'
 
@@ -99,9 +99,18 @@ export default function MapView({ active }: { active: boolean }) {
   const [origin, setOrigin] = useState<{ lat: number; lng: number; isMe: boolean } | null>(null)
   // 地図に触ったか。現在地が分かるのが遅れたとき、動かしたあとの地図を勝手に戻さないため
   const touched = useRef(false)
-  // 地図を出せない理由。'key' はキーが無い・使えない、'quota' はGoogleマップの1日の上限、'load' は通信などで読み込めない
-  const [failed, setFailed] = useState<'' | 'key' | 'quota' | 'load'>(hasGoogleKey ? '' : 'key')
+  // 地図を出せない理由。'key' はキーが無い・使えない、'load' は通信などで読み込めない
+  const [failed, setFailed] = useState<'' | 'key' | 'load'>(hasGoogleKey ? '' : 'key')
   const [attempt, setAttempt] = useState(0)
+  // 「もう一度読み込む」を押した直後か。すぐに失敗すると、押しても何も起きないように見えるので、読み込み中を少しのあいだ見せる
+  const [retrying, setRetrying] = useState(false)
+  const retryMap = () => {
+    setRetrying(true)
+    window.setTimeout(() => { setRetrying(false); setAttempt((n) => n + 1) }, 700)
+  }
+  // Googleマップの1日の上限に達して地図が暗いとき、それが戻る時刻（ふだんは0）。暗くても地図は使えるので、隠さない
+  const [resetAt, setResetAt] = useState(0)
+  const [quotaNote, setQuotaNote] = useState(true)
   const spots = useSpots()
   const shown = useFiltered()
   const filters = useFilters()
@@ -157,6 +166,7 @@ export default function MapView({ active }: { active: boolean }) {
     if (!hasGoogleKey) return
     let dead = false
     setFailed('')
+    setResetAt(0)
     const again = built.current > 0
     // 現在地がもう分かっていれば、そこから始める（分かるのが後になったら、分かった時点で動かす）
     const at = again || getSelected() ? null : getMe()
@@ -181,8 +191,11 @@ export default function MapView({ active }: { active: boolean }) {
         const e = engine.current
         if (!wideRef.current) e?.flyTo([lng, lat], e.getView().zoom, lift(0.3))
       }),
-      // キーの問題のときも上限と同じ窓が出ることがあるので、キーの問題と分かっていれば、そちらを優先する
-      onError: (kind) => { if (!dead) setFailed((f) => (f === 'key' ? f : kind)) },
+      onError: (kind) => {
+        if (dead) return
+        if (kind === 'quota') setResetAt(quotaResetAt())
+        else setFailed(kind)
+      },
       onMoveEnd: () => {
         const e = engine.current
         if (!e) return
@@ -204,6 +217,20 @@ export default function MapView({ active }: { active: boolean }) {
     window.addEventListener('online', retry)
     return () => window.removeEventListener('online', retry)
   }, [failed])
+
+  // 1日の上限に達したときは、戻る時刻を過ぎたら、アプリごと読み込み直す。
+  // 上限の判定はGoogleの部品を読み込んだときに決まるようで、地図だけを作り直しても、問い合わせ直さない
+  useEffect(() => {
+    // 何かを開いて見ている・書いている途中では、読み込み直さない
+    if (!resetAt || !active || selected || adding) return
+    const check = () => {
+      if (document.visibilityState === 'visible' && Date.now() >= resetAt + 5 * 60_000 && !hasUnsaved()) window.location.reload()
+    }
+    check()
+    const timer = window.setInterval(check, 30_000)
+    document.addEventListener('visibilitychange', check)
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', check) }
+  }, [active, resetAt, !!selected, !!adding]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 絞り込みの結果を点にする。選んでいるスポットは、絞り込みから外れていても点を残す
   useEffect(() => {
@@ -473,6 +500,16 @@ export default function MapView({ active }: { active: boolean }) {
   // スマホ: 検索窓の下に候補の一覧を出しているか
   const listing = suggesting && !selected && !adding?.open && !areaOpen
 
+  // 地図が暗い理由の、小さなお知らせ
+  const note = resetAt > 0 && quotaNote && (
+    <div className="mt-2 pl-3.5 rounded-2xl bg-ink-soft border border-ink-line shadow-md flex items-center text-xs leading-relaxed">
+      <p className="flex-1 py-2">地図の1日の上限に達したため、暗く表示しています。{new Date(resetAt).toDateString() === new Date().toDateString() ? '今日' : '明日'}の{new Date(resetAt).getHours()}時ごろに戻ります。</p>
+      <button onClick={() => setQuotaNote(false)} aria-label="お知らせを閉じる" className="shrink-0 w-11 h-11 grid place-items-center text-ink-muted">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+  )
+
   return (
     <div className="h-full flex">
       {/* パソコン: 地図の左に、検索・絞り込みと一覧。選んだスポットの詳細と、登録の画面もここに出す */}
@@ -522,15 +559,13 @@ export default function MapView({ active }: { active: boolean }) {
           <div>
             <p className="font-semibold">地図を表示できません</p>
             <p className="text-sm text-ink-muted mt-2 leading-relaxed">
-              {failed === 'quota'
-                ? 'Googleマップを使える1日の回数の上限に達したようです。上限は、毎日16〜17時ごろに戻ります。'
-                : failed === 'key'
+              {failed === 'key'
                 ? 'Googleマップのキーが設定されていないか、このサイトでは使えない設定になっています。'
                 : 'Googleマップを読み込めませんでした。通信できる場所でもう一度お試しください。'}
               <br />{wide ? '一覧とメモは、このままでも見られます。' : 'リストとメモは、このままでも見られます。'}
             </p>
-            {failed !== 'key' && (
-              <button onClick={() => setAttempt((n) => n + 1)} className="mt-4 h-11 px-6 rounded-xl bg-accent-blue text-white font-medium">もう一度読み込む</button>
+            {failed === 'load' && (
+              <button onClick={retryMap} disabled={retrying} className="mt-4 h-11 px-6 rounded-xl bg-accent-blue text-white font-medium disabled:opacity-60">{retrying ? '読み込んでいます…' : 'もう一度読み込む'}</button>
             )}
           </div>
         </div>
@@ -543,9 +578,11 @@ export default function MapView({ active }: { active: boolean }) {
                 <FilterBar placeholder="スポットや場所を検索" onSearchFocus={openSuggest} onSearchClose={listing ? endSearch : undefined}>
                   {listing && suggest(false)}
                 </FilterBar>
+                {!listing && note}
               </div>
             </div>
           )}
+          {wide && note && <div className="absolute top-3 left-0 right-0 z-10 px-3 pointer-events-none"><div className="mx-auto max-w-lg pointer-events-auto">{note}</div></div>}
           {!placing && (wide || (!selected && !areaOpen && !adding && !suggesting)) && (
             <>
               {/* スマホ: 見えている範囲の一覧を開く。パソコンでは一覧が横にあるので、全体を見渡すボタンにする */}

@@ -40,7 +40,7 @@ export interface MapOptions {
   /** 長押し（PCでは右クリック）。新しいスポットを置く */
   onLongPress(c: LngLat): void
   onMoveEnd(): void
-  /** Googleが地図を出せなくなった。'key' はキーが使えない、'quota' は利用の上限に達した */
+  /** Googleが地図をふつうに出せない。'key' はキーが使えず地図が出ない、'quota' は利用の上限に達して暗い（動かすことはできる） */
   onError(kind: 'key' | 'quota'): void
 }
 
@@ -108,10 +108,18 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
 
   // キーの問題（.gm-err-container）のほか、1日の上限に達したときも、Googleは地図の中に知らせを出す。
   // 上限のときは、合図（gm_authFailure）も例外も無く、暗い地図の上に「正しく読み込まれませんでした」の窓が出るだけなので、
-  // その窓のボタン（.dismissButton）で見分ける（2026-12-24 に、上限に達した実際の画面で確認）
+  // その窓のボタン（.dismissButton）で見分ける（2026-12-24 に、上限に達した実際の画面で確認）。
+  // 暗くても地図は見えて動かせるので、検索窓と重なるこの窓は「OK」を押して閉じ、理由は画面側の小さなお知らせで出す
+  let closed: Element | null = null
   const checkError = () => {
     if (o.container.querySelector('.gm-err-container')) o.onError('key')
-    else if (o.container.querySelector('.dismissButton')) o.onError('quota')
+    else {
+      const ok = o.container.querySelector<HTMLElement>('.dismissButton')
+      if (!ok || ok === closed) return
+      closed = ok
+      o.onError('quota')
+      ok.click()
+    }
   }
   const errorWatch = new MutationObserver(checkError)
   errorWatch.observe(o.container, { childList: true, subtree: true })

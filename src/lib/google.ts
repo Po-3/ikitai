@@ -40,5 +40,12 @@ function load<T>(run: () => Promise<T>): Promise<T> {
   })
 }
 
+/** Googleマップの1日の上限が次に戻る時刻。アメリカ太平洋時間の午前0時（日本では、冬は17時・夏は16時） */
+export function quotaResetAt(now = Date.now()): number {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(now)
+  const n = (type: string) => Number(p.find((x) => x.type === type)?.value ?? 0)
+  return now - (now % 1000) + (86400 - n('hour') * 3600 - n('minute') * 60 - n('second')) * 1000
+}
+
 export const loadMapsLib = () => load(() => importLibrary('maps'))
 export const loadPlacesLib = () => load(() => importLibrary('places'))
