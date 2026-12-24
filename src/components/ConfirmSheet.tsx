@@ -20,6 +20,7 @@ export default function ConfirmSheet({
   return (
     <div className="fixed inset-0 z-[60] bg-black/40 flex items-end lg:items-center" onClick={onCancel} role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
       <div
+        ref={drag.sheetRef}
         className="w-full bg-ink-soft rounded-t-3xl lg:rounded-3xl p-5 pb-8 lg:pb-5 safe-b mx-auto max-w-lg lg:max-w-md"
         style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
         onClick={(e) => e.stopPropagation()}

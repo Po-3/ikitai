@@ -332,7 +332,8 @@ export default function MapView({ active }: { active: boolean }) {
           {addSheet(true)}
         </aside>
       )}
-      <div className="relative flex-1 min-w-0 h-full">
+      {/* はみ出しを隠すのは、下へ引いたシートを、下のタブの裏へ滑り込ませるため */}
+      <div className="relative flex-1 min-w-0 h-full overflow-hidden">
       <div ref={box} className="absolute inset-0" />
       {!ready && !failed && <div className="absolute inset-0 grid place-items-center text-ink-muted"><Spinner className="w-7 h-7" /></div>}
       {failed && (

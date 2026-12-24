@@ -90,6 +90,7 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
   return (
     <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : close} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
       <div
+        ref={panel ? undefined : drag.sheetRef}
         className={panel ? 'w-full h-full flex flex-col' : 'w-full max-h-[88%] flex flex-col bg-ink-soft rounded-t-3xl mx-auto max-w-lg'}
         style={panel ? undefined : { transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
         onClick={(e) => e.stopPropagation()}

@@ -182,6 +182,7 @@ export function SpotModal({ spot, onClose }: { spot: Spot; onClose: () => void }
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end lg:items-center" onClick={close} role="dialog" aria-modal="true" aria-label={spot.name} ref={box} tabIndex={-1}>
       <div
+        ref={drag.sheetRef}
         className="w-full max-h-[88%] flex flex-col bg-ink-soft rounded-t-3xl lg:rounded-3xl mx-auto max-w-lg"
         style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
         onClick={(e) => e.stopPropagation()}
@@ -210,15 +211,16 @@ export function SpotPanel({ spot, onClose }: { spot: Spot; onClose: () => void }
   )
 }
 
-/** 地図の下に出す詳細。地図は見えたままで、動かせる。ハンドルを上へ引くと広がる */
+/** 地図の下に出す詳細。地図は見えたままで、動かせる。ハンドルを上へ引くと広がり、下へスライドすると閉じる（広げてあるときは縮み、長く引くと閉じる） */
 export function SpotDock({ spot, onClose }: { spot: Spot; onClose: () => void }) {
   const [tall, setTall] = useState(false)
   const close = () => leave(onClose)
-  const drag = useBottomSheetDrag(() => { if (tall) setTall(false); else close() }, () => setTall((v) => !v))
+  const drag = useBottomSheetDrag((far) => { if (tall && !far) setTall(false); else close() }, () => setTall((v) => !v))
   useBackClose(close)
   return (
     <div
       data-sheet
+      ref={drag.sheetRef}
       className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'max-h-[92%]' : 'max-h-[56%]'} flex flex-col bg-ink-soft rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg`}
       style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out, max-height 200ms ease-out' }}
     >

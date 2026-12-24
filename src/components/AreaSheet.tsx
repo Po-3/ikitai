@@ -19,11 +19,12 @@ export default function AreaSheet({ list, total, center, hidden, onPick, onFitAl
   onClose: () => void
 }) {
   const [tall, setTall] = useState(false)
-  const drag = useBottomSheetDrag(() => { if (tall) setTall(false); else onClose() }, () => setTall((v) => !v))
+  const drag = useBottomSheetDrag((far) => { if (tall && !far) setTall(false); else onClose() }, () => setTall((v) => !v))
   useBackClose(onClose)
   return (
     <section
       data-sheet
+      ref={drag.sheetRef}
       aria-label="この範囲のスポット"
       className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'h-[88%]' : 'h-[50%]'} ${hidden ? 'invisible' : ''} flex flex-col bg-ink-soft rounded-t-3xl overflow-hidden shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg`}
       style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out, height 200ms ease-out' }}
