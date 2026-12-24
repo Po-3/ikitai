@@ -159,7 +159,7 @@ export default function MapView({ active }: { active: boolean }) {
     if (!selected) { e.select(null); return }
     movedByHand.current = false
     const c: LngLat = [selected.lng, selected.lat]
-    e.select(c, selected.name)
+    e.select(c, selected.name, genreOf(selected))
     const fromList = flyTick !== lastFly.current
     lastFly.current = flyTick
     const offset = lift(0.2)
@@ -177,7 +177,7 @@ export default function MapView({ active }: { active: boolean }) {
     if (!ready || !e) return
     if (adding) e.select([adding.lng, adding.lat])
     // 登録をやめたら、ピンは選んでいるスポットへ戻す（無ければ消す）
-    else e.select(selected ? [selected.lng, selected.lat] : null, selected?.name)
+    else e.select(selected ? [selected.lng, selected.lat] : null, selected?.name, selected ? genreOf(selected) : undefined)
   }, [ready, adding]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 初めて開いたとき（前回の位置が無いとき）は、登録したスポットが全部入る位置から始める。

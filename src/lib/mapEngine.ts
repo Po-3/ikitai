@@ -14,8 +14,8 @@ export interface Bounds { west: number; south: number; east: number; north: numb
 
 export interface MapEngine {
   setDots(dots: Dot[]): void
-  /** 選んだスポットにピンを立てる（name は、ピンの下に出す名前）。null で外す */
-  select(c: LngLat | null, name?: string): void
+  /** 選んだスポットにピンを立てる（name は、ピンの下に出す名前。genre は、中に入れる絵）。null で外す */
+  select(c: LngLat | null, name?: string, genre?: string): void
   setMe(c: LngLat | null): void
   /** offsetY: 目的地を画面中央から縦にずらす量(px)。負の値で上へ（下のシートに隠れないようにする） */
   flyTo(c: LngLat, zoom?: number, offsetY?: number): void
@@ -46,16 +46,16 @@ export interface MapOptions {
 // 点の色。現在地の青い丸・Googleの店の印（橙・青・緑・灰）と見分けがつくよう、アプリのアイコンのハートの色にする
 const SPOT = '#d62854'
 const SPOT_HALO = 'rgba(214,40,84,.2)'
-// 選んだスポットのピン。アイコンと同じ、先のとがったハート（先端は 20,48）
-const PIN = 'M20 48C17 40 3 27 3 14.5A9.6 9.6 0 0 1 20 8.4A9.6 9.6 0 0 1 37 14.5C37 27 23 40 20 48Z'
+// スポットのピン（画びょう）。40×48 の中に描き、針の先（20,48）がその場所を指す
+const HEAD = { x: 20, y: 15, r: 13.2 }
 const FONT = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif'
 // まとめ表示の設定は、512px のタイルを基準にした数え方（Googleの縮尺より1つ小さい）
 const CLUSTER_MAX_ZOOM = 11
 const WORLD: [number, number, number, number] = [-180, -85, 180, 85]
 
 interface Item { lng: number; lat: number; count: number; clusterId?: number; id?: string }
-// この縮尺から、点の中にジャンルの絵を入れる・点の横に名前を出す
-const GLYPH_ZOOM = 13
+// この縮尺から、点を画びょうのピンに変える・ピンの横に名前を出す
+const PIN_ZOOM = 12
 const LABEL_ZOOM = 14
 // 名前は長いと地図を隠すので、かっこ書きを除いて短く切る
 const shortName = (s: string) => { const t = s.replace(/[（(【〔[].*?[）)】〕\]]/g, '').trim() || s.trim(); return [...t].length > 13 ? `${[...t].slice(0, 12).join('')}…` : t }
@@ -71,7 +71,17 @@ const lerp = (z: number, stops: [number, number][]) => {
   return stops[stops.length - 1][1]
 }
 // 点の大きさ。寄るほど大きくする
-const dotRadius = (zoom: number) => lerp(zoom, [[5, 4.5], [9, 6], [12.9, 7.5], [13, 10], [15, 12.5], [17, 14]])
+const dotRadius = (zoom: number) => lerp(zoom, [[5, 4.5], [9, 6.5], [12, 8.5]])
+// ピンの倍率（元の絵は 40×48）。Googleの店の印（約20px）に埋もれないよう、ひと回り以上大きくする。
+// 絵を使い回せるよう、0.05 きざみにそろえる
+const pinScale = (zoom: number) => Math.round(lerp(zoom, [[12, 0.7], [13, 0.75], [14, 0.9], [17, 1.1]]) * 20) / 20
+// 選んだスポットのピンは、まわりのピンよりはっきり大きくする
+const PICKED = 1.35
+// Googleの店・施設の印と名前は、登録スポットの引き立て役になるよう薄くする（道・駅・地名はそのまま）
+const quietPoi = (dark: boolean): google.maps.MapTypeStyle[] => [
+  { featureType: 'poi', elementType: 'labels.icon', stylers: [{ saturation: -100 }, { lightness: dark ? -35 : 45 }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: dark ? '#7d8086' : '#8d9299' }] },
+]
 
 export async function createMap(o: MapOptions): Promise<MapEngine> {
   const { Map } = await loadMapsLib()
@@ -87,6 +97,7 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     keyboardShortcuts: false,
     // 地図の色（明るい・暗い）は作るときにしか決められない。設定が変わったら、MapView が同じ位置で作り直す
     colorScheme: isDark() ? 'DARK' : 'LIGHT',
+    styles: quietPoi(isDark()),
   })
 
   // 利用の上限などでGoogleが地図の中にエラー表示を出したときも、読み込めない扱いにする
@@ -99,10 +110,11 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   index.load([])
   const cache = new globalThis.Map<number, Item[]>()
   let dotOf = new globalThis.Map<string, Dot>()
-  const glyphs = new globalThis.Map<string, Path2D>()
+  const sprites = new globalThis.Map<string, HTMLCanvasElement>()
   const widths = new globalThis.Map<string, number>()
   let pin: LngLat | null = null
   let pinName = ''
+  let pinGenre: string | undefined
   let me: LngLat | null = null
 
   const itemsAt = (zoom: number): Item[] => {
@@ -117,6 +129,45 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       cache.set(z, items)
     }
     return items
+  }
+
+  // 画びょうの絵。影つきで毎回描くと重いので、ジャンルと大きさごとに1回だけ描いて使い回す
+  const SPRITE_PAD = 6
+  const sprite = (genre: string | undefined, k: number, ratio: number) => {
+    const key = `${genre ?? ''}|${k}|${ratio}`
+    let c = sprites.get(key)
+    if (c) return c
+    c = document.createElement('canvas')
+    c.width = Math.ceil((40 * k + SPRITE_PAD * 2) * ratio)
+    c.height = Math.ceil((48 * k + SPRITE_PAD * 2) * ratio)
+    const g = c.getContext('2d')!
+    g.scale(ratio, ratio)
+    g.translate(SPRITE_PAD, SPRITE_PAD)
+    g.scale(k, k)
+    const needle = new Path2D('M20 26V46.5')
+    const head = (radius: number) => { g.beginPath(); g.arc(HEAD.x, HEAD.y, radius, 0, Math.PI * 2) }
+    g.lineCap = 'round'; g.lineJoin = 'round'
+    // 白いふち（影つき）
+    g.shadowColor = 'rgba(0,0,0,.42)'; g.shadowBlur = 3.5 * ratio; g.shadowOffsetY = 1.2 * ratio
+    g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.stroke(needle)
+    head(HEAD.r + 2.3); g.fillStyle = '#ffffff'; g.fill()
+    g.shadowColor = 'transparent'
+    // 針と、丸みのある頭
+    g.strokeStyle = '#55565c'; g.lineWidth = 2.8; g.stroke(needle)
+    const shade = g.createRadialGradient(15, 8, 1, HEAD.x, HEAD.y, HEAD.r + 1.8)
+    shade.addColorStop(0, '#f2587f'); shade.addColorStop(0.6, SPOT); shade.addColorStop(1, '#b81d45')
+    head(HEAD.r); g.fillStyle = shade; g.fill()
+    // ジャンルの絵（24×24）を、頭の中央に入れる
+    g.translate(HEAD.x - 12 * 0.72, HEAD.y - 12 * 0.72)
+    g.scale(0.72, 0.72)
+    g.strokeStyle = '#ffffff'; g.lineWidth = 2.5
+    g.stroke(new Path2D(genrePath(genre)))
+    sprites.set(key, c)
+    return c
+  }
+  const drawPin = (g: CanvasRenderingContext2D, x: number, y: number, genre: string | undefined, k: number, ratio: number) => {
+    const c = sprite(genre, k, ratio)
+    g.drawImage(c, x - 20 * k - SPRITE_PAD, y - 48 * k - SPRITE_PAD, c.width / ratio, c.height / ratio)
   }
 
   const canvas = document.createElement('canvas')
@@ -151,31 +202,27 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     const items = itemsAt(zoom)
     const r = dotRadius(zoom)
 
-    // 点（1件）。選んでいるスポットは、下でピンとして描く
+    // 1件ずつのスポット。引いた縮尺では点、寄ったら画びょうのピン（針の先がその場所を指す）。
+    // 選んでいるスポットは、下で大きいピンとして描く
     const dark = isDark()
-    const glyph = zoom >= GLYPH_ZOOM
+    const pins = zoom >= PIN_ZOOM
+    const k = pinScale(zoom)
     const singles: { x: number; y: number; d: Dot }[] = []
-    g.lineWidth = glyph ? 2 : 1.5
-    g.strokeStyle = '#ffffff'
     for (const it of items) {
       if (it.count > 1) continue
       const p = at(it.lng, it.lat)
       const d = dotOf.get(it.id!)
       if (!p || !d || (pin && it.lng === pin[0] && it.lat === pin[1])) continue
-      g.fillStyle = SPOT
-      g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fill(); g.stroke()
       singles.push({ x: p[0], y: p[1], d })
-      if (!glyph) continue
-      const key = d.genre ?? ''
-      let path = glyphs.get(key)
-      if (!path) { path = new Path2D(genrePath(d.genre)); glyphs.set(key, path) }
-      const k = (r * 1.25) / 24
-      g.save()
-      g.translate(p[0] - 12 * k, p[1] - 12 * k)
-      g.scale(k, k)
-      g.lineWidth = 2.4; g.lineCap = 'round'; g.lineJoin = 'round'
-      g.stroke(path)
-      g.restore()
+    }
+    // 重なったときは、手前（南）のピンを上にする
+    singles.sort((s, t) => s.y - t.y)
+    g.lineWidth = 2
+    g.strokeStyle = '#ffffff'
+    g.fillStyle = SPOT
+    for (const s of singles) {
+      if (pins) drawPin(g, s.x, s.y, s.d.genre, k, ratio)
+      else { g.beginPath(); g.arc(s.x, s.y, r, 0, Math.PI * 2); g.fill(); g.stroke() }
     }
     // 名前。ほかの点や名前と重なるものは出さない（さらに寄ると出る）
     const label = (text: string, x: number, y: number, align: CanvasTextAlign) => {
@@ -189,19 +236,22 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       g.fillText(text, x, y)
     }
     if (zoom >= LABEL_ZOOM) {
-      g.font = `600 12px ${FONT}`
-      const taken = singles.map((s) => [s.x - r, s.y - r, s.x + r, s.y + r])
-      if (pin) { const p = at(pin[0], pin[1]); if (p) taken.push([p[0] - 60, p[1] - 48, p[0] + 60, p[1] + 20]) }
+      g.font = `700 13px ${FONT}`
+      const half = 15.5 * k, tall = 48 * k
+      // 針の横は空いているので、名前を置けるようにする
+      const taken = singles.map((s) => [s.x - half, s.y - tall + 4, s.x + half, s.y - tall * 0.36])
+      if (pin) { const p = at(pin[0], pin[1]); if (p) taken.push([p[0] - 60, p[1] - 48 * k * PICKED, p[0] + 60, p[1] + 20]) }
       const free = (b: number[], own: number) => taken.every((o, i) => i === own || b[2] < o[0] || b[0] > o[2] || b[3] < o[1] || b[1] > o[3])
       singles.forEach((s, i) => {
         const text = shortName(s.d.name)
         let tw = widths.get(text)
         if (tw == null) { tw = g.measureText(text).width; widths.set(text, tw) }
-        // 右 → 左 → 下 の順に、空いているところへ置く
+        // 右 → 左 → 下 の順に、空いているところへ置く。右と左は、画びょうの頭の高さにそろえる
+        const cy = s.y - (48 - HEAD.y) * k
         const spots: [number, number, CanvasTextAlign, number[]][] = [
-          [s.x + r + 4, s.y, 'left', [s.x + r + 2, s.y - 8, s.x + r + 6 + tw, s.y + 8]],
-          [s.x - r - 4, s.y, 'right', [s.x - r - 6 - tw, s.y - 8, s.x - r - 2, s.y + 8]],
-          [s.x, s.y + r + 10, 'center', [s.x - tw / 2 - 2, s.y + r + 2, s.x + tw / 2 + 2, s.y + r + 18]],
+          [s.x + half + 5, cy, 'left', [s.x + half + 2, cy - 9, s.x + half + 7 + tw, cy + 9]],
+          [s.x - half - 5, cy, 'right', [s.x - half - 7 - tw, cy - 9, s.x - half - 2, cy + 9]],
+          [s.x, s.y + 11, 'center', [s.x - tw / 2 - 2, s.y + 2, s.x + tw / 2 + 2, s.y + 20]],
         ]
         const ok = spots.find((c) => free(c[3], i))
         if (!ok) return
@@ -238,16 +288,8 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     if (pin) {
       const p = at(pin[0], pin[1])
       if (p) {
-        g.save()
-        g.translate(p[0] - 20, p[1] - 48)
-        g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 4; g.shadowOffsetY = 2
-        const path = new Path2D(PIN)
-        g.fillStyle = SPOT; g.fill(path)
-        g.shadowColor = 'transparent'
-        g.lineWidth = 2.5; g.stroke(path)
-        g.beginPath(); g.arc(20, 18, 5.5, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill()
-        g.restore()
-        if (pinName) { g.font = `700 13px ${FONT}`; label(shortName(pinName), p[0], p[1] + 12, 'center') }
+        drawPin(g, p[0], p[1], pinGenre, Math.round(Math.max(k, 0.8) * PICKED * 20) / 20, ratio)
+        if (pinName) { g.font = `700 14px ${FONT}`; label(shortName(pinName), p[0], p[1] + 12, 'center') }
       }
     }
   }
@@ -268,11 +310,14 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     const t = proj.fromLatLngToContainerPixel(at)
     if (!t) return null
     let best: { it: Item; d: number } | null = null
-    const near = Math.max(18, dotRadius(map.getZoom() ?? o.zoom) + 6)
-    for (const it of itemsAt(map.getZoom() ?? o.zoom)) {
+    const zoom = map.getZoom() ?? o.zoom
+    const pins = zoom >= PIN_ZOOM, k = pinScale(zoom)
+    const near = pins ? 15.5 * k + 6 : 18
+    for (const it of itemsAt(zoom)) {
       const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(it.lat, it.lng))
       if (!p) continue
-      const d = Math.hypot(p.x - t.x, p.y - t.y)
+      // ピンは先端が場所を指すので、押す的はその上の頭にする（先端の近くも、当たりにする）
+      const d = it.count > 1 || !pins ? Math.hypot(p.x - t.x, p.y - t.y) : Math.min(Math.hypot(p.x - t.x, p.y - (48 - HEAD.y) * k - t.y), Math.hypot(p.x - t.x, p.y - t.y) + 8)
       if (d <= (it.count > 1 ? clusterRadius(it.count) + 4 : near) && (!best || d < best.d)) best = { it, d }
     }
     return best?.it ?? null
@@ -343,7 +388,7 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       cache.clear()
       draw()
     },
-    select: (c, name = '') => { pin = c; pinName = name; draw() },
+    select: (c, name = '', genre) => { pin = c; pinName = name; pinGenre = genre; draw() },
     setMe: (c) => { me = c; draw() },
     flyTo: (c, zoom, offsetY = 0) => {
       const cur = map.getZoom() ?? o.zoom
