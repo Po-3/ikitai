@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import ImportFlow, { ImportDialogs } from './components/ImportFlow'
+import LoginForm from './components/LoginForm'
 import { SpotModal } from './components/SpotSheet'
 import Spinner from './components/Spinner'
 import TabBar, { SideRail } from './components/TabBar'
@@ -10,7 +11,7 @@ import UpdateBanner from './components/UpdateBanner'
 import { isPrefLookupOn, runPrefLookup } from './lib/pref'
 import { loadSpots, locateIfAllowed, useLoaded, useSpots } from './lib/store'
 import { hasSupabase } from './lib/supabase'
-import { initSync } from './lib/sync'
+import { initSync, useSync } from './lib/sync'
 import { select, useSelected } from './lib/ui'
 import { useIsWide } from './lib/useWide'
 import ListView from './views/ListView'
@@ -19,12 +20,44 @@ import SettingsView from './views/SettingsView'
 
 const STARTED_KEY = 'ik-started'
 
-/** 何も入っていないときの最初の画面 */
-function Welcome({ onSkip, onLogin }: { onSkip: () => void; onLogin: () => void }) {
-  return (
+const card = 'w-full text-left rounded-2xl bg-ink-soft border border-ink-line px-4 py-4 flex items-center gap-3 active:bg-ink-card hover:bg-ink-card'
+const back = 'self-start -ml-2 px-2 min-h-11 text-accent-blue text-[0.9375rem]'
+
+/**
+ * 何も入っていないときの最初の画面。
+ * 1台目は「はじめて使う」（マイマップのKMLを読み込む）、2台目からは「ほかの端末で使っている」（ログインして同期）。
+ * どちらの端末でも迷わないよう、最初にこの2つを同じ大きさで並べる。
+ */
+function Welcome({ onDone }: { onDone: () => void }) {
+  const sync = useSync()
+  const [path, setPath] = useState<'' | 'new' | 'login'>(hasSupabase ? '' : 'new')
+
+  // ログインできたら、最初の同期が終わるのを待ってから、ふつうの画面へ進む
+  // （スポットが入った時点でこの画面は外れる。クラウドが空のときも、ここで進める）
+  const syncedOnce = !!sync.email && !sync.running && !!(sync.okAt || sync.error)
+  useEffect(() => { if (syncedOnce) onDone() }, [syncedOnce]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const frame = (children: ReactNode) => (
     <div className="h-full overflow-y-auto">
-      <div className="min-h-full mx-auto max-w-md px-6 py-10 flex flex-col justify-center">
-        <h1 className="text-2xl font-bold">行きたいところ</h1>
+      <div className="min-h-full mx-auto max-w-md px-6 py-10 flex flex-col justify-center">{children}</div>
+    </div>
+  )
+
+  if (sync.email) {
+    return frame(
+      <div className="text-center" role="status" aria-live="polite">
+        <Spinner className="w-7 h-7 mx-auto text-ink-muted" />
+        <p className="mt-4 font-semibold">ログインしました</p>
+        <p className="mt-1.5 text-sm text-ink-muted leading-relaxed">スポットとメモを、この端末に取り込んでいます…</p>
+      </div>,
+    )
+  }
+
+  if (path === 'new') {
+    return frame(
+      <>
+        {hasSupabase && <button onClick={() => setPath('')} className={back}>‹ 戻る</button>}
+        <h1 className="mt-2 text-2xl font-bold">はじめて使う</h1>
         <p className="mt-3 text-ink-muted leading-relaxed">Googleマイマップの「行きたいところ」を読み込んで、地図とメモで見返せるようにします。</p>
         <ol className="mt-6 space-y-3 text-[0.9375rem] leading-relaxed">
           <li><span className="font-semibold">1.</span> マイマップを開き、地図名の右の「︙」から「KML/KMZ にエクスポート」を選びます。</li>
@@ -32,13 +65,45 @@ function Welcome({ onSkip, onLogin }: { onSkip: () => void; onLogin: () => void 
           <li><span className="font-semibold">3.</span> 下のボタンから、そのファイルを選びます。</li>
         </ol>
         <ImportFlow className="mt-8 w-full h-12 rounded-xl bg-accent-blue text-white font-semibold disabled:opacity-60">KMLファイルを選ぶ</ImportFlow>
-        <button onClick={onSkip} className="mt-3 w-full h-11 rounded-xl border border-ink-line text-ink-muted text-sm">読み込まずに始める</button>
-        {hasSupabase && (
-          <button onClick={onLogin} className="mt-3 w-full h-11 rounded-xl border border-ink-line text-accent-blue text-sm font-medium">ほかの端末で使っている → ログインして同期</button>
-        )}
-        <p className="mt-6 text-xs text-ink-muted leading-relaxed">読み込んだスポットとメモは、この端末の中に保存されます。設定でログインしたときだけ、クラウドにも預けて、ほかの端末と揃えます。</p>
+        <button onClick={onDone} className="mt-3 w-full h-11 rounded-xl border border-ink-line text-ink-muted text-sm">読み込まずに始める</button>
+        <p className="mt-6 text-xs text-ink-muted leading-relaxed">読み込んだスポットとメモは、この端末の中に保存されます。{hasSupabase && 'ほかの端末でも使うときは、読み込んだあとに「設定」の「同期」でログインします。'}</p>
+      </>,
+    )
+  }
+
+  if (path === 'login') {
+    return frame(
+      <>
+        <button onClick={() => setPath('')} className={back}>‹ 戻る</button>
+        <h1 className="mt-2 text-2xl font-bold">ログインして同期</h1>
+        <p className="mt-3 text-ink-muted leading-relaxed">ほかの端末と同じメールアドレスでログインすると、スポットとメモがこの端末にも入ります。</p>
+        <div className="mt-5 -mx-2 rounded-2xl bg-ink-soft border border-ink-line overflow-hidden"><LoginForm /></div>
+        <p className="mt-4 text-xs text-ink-muted leading-relaxed">先に、いま使っている端末でログインしておく必要があります（「設定」の「同期」）。パスワードも、そこで決められます。</p>
+      </>,
+    )
+  }
+
+  return frame(
+    <>
+      <h1 className="text-2xl font-bold">行きたいところ</h1>
+      <p className="mt-3 text-ink-muted leading-relaxed">行きたい場所を、地図とメモで管理します。</p>
+      <div className="mt-7 space-y-3">
+        <button onClick={() => setPath('new')} className={card}>
+          <span className="flex-1 min-w-0">
+            <span className="block font-semibold">はじめて使う</span>
+            <span className="block mt-0.5 text-sm text-ink-muted leading-snug">Googleマイマップから書き出したKMLを読み込んで始めます。</span>
+          </span>
+          <span className="text-ink-muted" aria-hidden="true">›</span>
+        </button>
+        <button onClick={() => setPath('login')} className={card}>
+          <span className="flex-1 min-w-0">
+            <span className="block font-semibold">ほかの端末で使っている</span>
+            <span className="block mt-0.5 text-sm text-ink-muted leading-snug">ログインして、パソコンやスマホと同じ内容にします。</span>
+          </span>
+          <span className="text-ink-muted" aria-hidden="true">›</span>
+        </button>
       </div>
-    </div>
+    </>,
   )
 }
 
@@ -47,7 +112,6 @@ export default function App() {
   const spots = useSpots()
   const selectedId = useSelected()
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const [started, setStarted] = useState(() => { try { return localStorage.getItem(STARTED_KEY) === '1' } catch { return false } })
   const onMap = pathname === '/map'
   // 広い画面（パソコン）では、左に縦のメニューを置き、一覧と地図を横に並べる。狭い画面（スマホ）では下のタブ
@@ -70,7 +134,7 @@ export default function App() {
   return (
     <div className="h-full flex relative">
       {!spots.length && !started ? (
-        <div className="flex-1 min-w-0"><Welcome onSkip={skip} onLogin={() => { skip(); navigate('/settings') }} /></div>
+        <div className="flex-1 min-w-0"><Welcome onDone={skip} /></div>
       ) : (
         <>
           {wide && <SideRail />}
