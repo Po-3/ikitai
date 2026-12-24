@@ -90,6 +90,8 @@ export default function MapView({ active }: { active: boolean }) {
   // 検索を終える。検索窓から入力の印も外す（残ったままだと、文字入力の画面がカードに重なったり、
   // あとで重ねた画面を閉じたときに検索窓へ戻って、検索がひとりでに始まったりする）
   const endSearch = () => { setSuggesting(false); blurSearch() }
+  const suggestingRef = useRef(false)
+  suggestingRef.current = suggesting
   const [locating, setLocating] = useState(false)
   // 検索窓をタップしたときに「近い順」を出す基準の場所
   const [origin, setOrigin] = useState<{ lat: number; lng: number; isMe: boolean } | null>(null)
@@ -282,19 +284,65 @@ export default function MapView({ active }: { active: boolean }) {
   useEffect(() => {
     if (!ready) return
     const el = box.current
-    const onTouch = () => { touched.current = true; movedByHand.current = true }
+    // 検索の候補を出したまま地図を動かし始めたら（ドラッグ・2本指）、検索を閉じて地図を広く見せる。
+    // 触れただけでは閉じない（1回押しただけのときは、いままでどおり onBlankClick・onSpotClick で閉じる）
+    const fingers = new Map<number, { x: number; y: number }>()
+    const closeSearch = () => { if (suggestingRef.current && !wideRef.current) endSearch() }
+    const onTouch = (e: PointerEvent | WheelEvent) => {
+      touched.current = true
+      movedByHand.current = true
+      if (e.type === 'wheel') { closeSearch(); return }
+      const f = e as PointerEvent
+      if (f.isPrimary) fingers.clear()
+      fingers.set(f.pointerId, { x: f.clientX, y: f.clientY })
+      if (fingers.size > 1) closeSearch()
+    }
+    const onDrag = (e: PointerEvent) => {
+      const from = fingers.get(e.pointerId)
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8) closeSearch()
+    }
+    const onLift = (e: PointerEvent) => { fingers.delete(e.pointerId) }
     el?.addEventListener('pointerdown', onTouch, true)
+    window.addEventListener('pointermove', onDrag, true)
+    window.addEventListener('pointerup', onLift, true)
+    window.addEventListener('pointercancel', onLift, true)
     el?.addEventListener('wheel', onTouch, { capture: true, passive: true })
     if (!getSelected() && !touched.current) void goToMe()
     // 長く離れてから戻ったときも、開き直したのと同じに扱う
     let hiddenAt = 0
     const onVisible = () => {
-      if (document.hidden) { hiddenAt = Date.now(); return }
+      // 検索窓に入力の印を残したまま離れると、戻ったときに文字入力の画面がおかしくなることがあるので、外しておく
+      if (document.hidden) { hiddenAt = Date.now(); blurSearch(); return }
       if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS) { touched.current = false; void goToMe() }
     }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { el?.removeEventListener('pointerdown', onTouch, true); el?.removeEventListener('wheel', onTouch, true); document.removeEventListener('visibilitychange', onVisible) }
+    return () => {
+      el?.removeEventListener('pointerdown', onTouch, true)
+      el?.removeEventListener('wheel', onTouch, true)
+      window.removeEventListener('pointermove', onDrag, true)
+      window.removeEventListener('pointerup', onLift, true)
+      window.removeEventListener('pointercancel', onLift, true)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 文字入力の画面（キーボード）だけが消えて、検索窓に入力の印が残ることがある（iPhoneで画面を撮ったあとなど）。
+  // そのまま検索窓を押しても「入力中」のままで、キーボードが出直さないことがあるので、印を外して最初からにする
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv || !suggesting || wide) return
+    let seen = false, timer = 0
+    const check = () => {
+      const open = document.documentElement.clientHeight - vv.height > 120
+      window.clearTimeout(timer)
+      if (open) seen = true
+      // キーボードの切り替えで一瞬だけ消えるのは数えない
+      else if (seen) timer = window.setTimeout(() => { seen = false; blurSearch() }, 600)
+    }
+    check()
+    vv.addEventListener('resize', check)
+    return () => { window.clearTimeout(timer); vv.removeEventListener('resize', check) }
+  }, [suggesting, wide])
 
   // 検索窓に入った。言葉が空のあいだは、付近のスポットを近い順に出す。
   // 基準は、現在地が地図に見えていれば現在地、見えていなければ地図の中心（地図を動かして別の土地を見ているとき）
@@ -408,6 +456,9 @@ export default function MapView({ active }: { active: boolean }) {
     <AddSpotCard at={adding.at} draft={adding.draft} written={written} away={pinAway} onBack={backToPin} onOpenSpot={select} onOpen={() => { endSearch(); setAdding({ ...adding, open: true }) }} onClose={() => setAdding(null)} panel={panel} />
   ))
 
+  // スマホ: 検索窓の下に候補の一覧を出しているか
+  const listing = suggesting && !selected && !adding?.open && !areaOpen
+
   return (
     <div className="h-full flex">
       {/* パソコン: 地図の左に、検索・絞り込みと一覧。選んだスポットの詳細と、登録の画面もここに出す */}
@@ -473,8 +524,8 @@ export default function MapView({ active }: { active: boolean }) {
           {!wide && (
             <div className="absolute top-0 left-0 right-0 z-10 px-3 pointer-events-none" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}>
               <div ref={header} className="mx-auto max-w-lg short:max-w-3xl pointer-events-auto">
-                <FilterBar placeholder="スポットや場所を検索" onSearchFocus={openSuggest}>
-                  {suggesting && !selected && !adding?.open && !areaOpen && suggest(false)}
+                <FilterBar placeholder="スポットや場所を検索" onSearchFocus={openSuggest} onSearchClose={listing ? endSearch : undefined}>
+                  {listing && suggest(false)}
                 </FilterBar>
               </div>
             </div>

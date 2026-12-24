@@ -75,6 +75,8 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   // iPhoneでは vh がキーボードの分だけ縮まないので、実際に見えている高さから決める
   const list = useRef<HTMLDivElement>(null)
   const [maxH, setMaxH] = useState<number>()
+  // 言葉が空のときは、空いている高さの半分までにして、下に地図を残す（地図を見ながら選べて、触れば地図に戻れる）
+  const nearH = maxH && Math.max(120, Math.round(maxH / 2))
   useEffect(() => {
     const vv = window.visualViewport
     const fit = () => {
@@ -193,7 +195,7 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   if (!query) {
     if (!origin) return null
     return (
-      <div ref={list} style={{ maxHeight: maxH ?? '46vh' }} className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden flex flex-col">
+      <div ref={list} style={{ maxHeight: nearH ?? '23vh' }} className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden flex flex-col">
         <div className="flex-1 min-h-0 overflow-y-auto pb-2">
           <p className={head}>{origin.isMe ? '現在地から近い順' : '地図の中心から近い順'}</p>
           {near.length === 0 && <p className="px-4 pb-1 text-sm text-ink-muted">条件に合うスポットがありません。</p>}

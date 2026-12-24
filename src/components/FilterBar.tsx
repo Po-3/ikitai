@@ -43,10 +43,12 @@ export function SortChip() {
 }
 
 /** 検索欄と絞り込み。地図とリストで同じものを使い、条件も共有する */
-export default function FilterBar({ placeholder = '名前・メモで検索', onSearchFocus, children }: {
+export default function FilterBar({ placeholder = '名前・メモで検索', onSearchFocus, onSearchClose, children }: {
   placeholder?: string
   /** 検索窓に入った・文字を打った（地図では、ここで候補の一覧を開く） */
   onSearchFocus?: () => void
+  /** 検索をやめて閉じる。渡しているあいだ、虫めがねの代わりに「‹」を出す（入れた言葉は消さない） */
+  onSearchClose?: () => void
   /** 検索窓のすぐ下に出すもの（候補の一覧）。出している間は、絞り込みのボタンを隠す */
   children?: ReactNode
 }) {
@@ -92,9 +94,16 @@ export default function FilterBar({ placeholder = '名前・メモで検索', on
   return (
     <div className={children ? 'space-y-2' : 'space-y-2 short:space-y-0 short:flex short:items-center short:gap-2'}>
       <label className="short:flex-1 short:min-w-0 flex items-center gap-2 h-11 rounded-full bg-ink-soft border border-ink-line px-4 shadow-sm focus-within:border-accent-blue focus-within:ring-2 focus-within:ring-accent-blue/30">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-ink-muted shrink-0" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
-        </svg>
+        {onSearchClose ? (
+          // 押せる広さを取りつつ、右の文字の位置は虫めがねのときと変えない
+          <button type="button" onClick={onSearchClose} aria-label="検索を閉じる" className="shrink-0 w-11 h-11 -ml-4 -mr-2.5 grid place-items-center rounded-full text-ink-text">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+          </button>
+        ) : (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-ink-muted shrink-0" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
+          </svg>
+        )}
         <input
           ref={input}
           type="search"
