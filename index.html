@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      // 指で拡大できるようにする。iPhone/iPad だけは指定を残す: これらはこの指定があっても指で拡大でき、
+      // 外すと入力欄に触れるたびに画面が勝手に拡大されてしまうため。
+      if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+        document.querySelector('meta[name=viewport]').setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover')
+      }
+    </script>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f2f2f7" />
+    <script>
+      // 暗い画面・文字の大きさを、最初の描画より前に当てる（lib/theme.ts と同じ規則）
+      try {
+        var t = localStorage.getItem('ik-theme'), x = localStorage.getItem('ik-text')
+        var d = t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.dataset.theme = d ? 'dark' : 'light'
+        if (x === 'l' || x === 'xl') document.documentElement.dataset.text = x
+        if (d) document.querySelector('meta[name=theme-color]').setAttribute('content', '#101012')
+      } catch (e) {}
+    </script>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>行きたいところ</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

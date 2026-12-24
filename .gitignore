@@ -1,0 +1,18 @@
+# 依存・ビルド
+node_modules/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+.claude/
+
+# 自分のデータは公開リポジトリに入れない（スポットとメモは端末の中だけに置く）。
+# マイマップから書き出したKMLやバックアップを、うっかりこのフォルダへ置いても載らないようにする。
+*.kml
+*.kmz
+ikitai-backup-*.json
+private/
+
+# OS
+.DS_Store

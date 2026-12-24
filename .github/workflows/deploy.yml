@@ -1,0 +1,59 @@
+# main へ push すると、GitHub の上でビルドして GitHub Pages へ公開する。
+# キーはリポジトリの Secrets から渡す（リポジトリのファイルや履歴には入れない）。
+# どれも公開サイトの中身として誰でも見られる値なので、守りは Google Cloud（URLの制限と上限）と
+# Supabase（自分の行だけ読み書きできる決まり）の側で付ける。
+name: 公開（GitHub Pages）
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: キーが渡っているか確かめる（無いまま公開すると、地図と同期が動かない）
+        run: |
+          test -n "$VITE_GOOGLE_MAPS_API_KEY" || { echo "::error::VITE_GOOGLE_MAPS_API_KEY が未設定です"; exit 1; }
+          test -n "$VITE_SUPABASE_URL" || { echo "::error::VITE_SUPABASE_URL が未設定です"; exit 1; }
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" || { echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY が未設定です"; exit 1; }
+          case "$VITE_SUPABASE_PUBLISHABLE_KEY" in sb_publishable_*) ;; *) echo "::error::公開用（sb_publishable_）ではないキーが入っています"; exit 1;; esac
+      - run: npm run build
+      - name: 配布物に、秘密のキーや自分のデータが入っていないか確かめる
+        run: |
+          if grep -rlE "sb_secret_[A-Za-z0-9_-]{8,}|service_role" dist; then echo "::error::秘密のキーが配布物に入っています"; exit 1; fi
+          if find dist -name "*.kml" -o -name "*.kmz" -o -name "ikitai-backup-*.json" | grep .; then echo "::error::自分のデータが配布物に入っています"; exit 1; fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

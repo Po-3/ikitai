@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 色の名前と値はマンホールのアプリと同じ（tailwind.config.js が参照する） */
+:root {
+  color-scheme: light;
+  --ink: 242 242 247;
+  --ink-soft: 255 255 255;
+  --ink-card: 236 238 243;
+  --ink-line: 226 226 234;
+  --ink-muted: 99 99 104;
+  --ink-text: 28 28 30;
+  --blue: 0 102 204;
+  --blue-text: 0 102 204;
+  --red: 209 26 32;
+  --red-text: 201 20 28;
+  --green: 52 199 89;
+  --green-text: 19 115 51;
+  --green-solid: 26 127 55;
+  --warn-text: 146 64 14;
+  --warn-bg: 255 251 235;
+  --warn-line: 252 211 77;
+  --warn-solid: 180 83 9;
+}
+/* 暗い画面。data-theme は lib/theme.ts（と index.html の先頭のスクリプト）が付ける */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: 16 16 18;
+  --ink-soft: 28 28 30;
+  --ink-card: 44 44 47;
+  --ink-line: 58 58 62;
+  --ink-muted: 174 174 180;
+  --ink-text: 242 242 247;
+  --blue: 10 104 205;
+  --blue-text: 108 176 255;
+  --red: 205 36 42;
+  --red-text: 255 122 114;
+  --green-text: 98 217 128;
+  --warn-text: 252 200 112;
+  --warn-bg: 52 40 18;
+  --warn-line: 112 82 24;
+}
+/* 文字の大きさ（設定画面）。文字も余白も rem なので、ここだけで全体が揃って大きくなる */
+:root[data-text='l'] { font-size: 112.5%; }
+:root[data-text='xl'] { font-size: 125%; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: rgb(var(--ink));
+  color: rgb(var(--ink-text));
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+.safe-b { padding-bottom: env(safe-area-inset-bottom); }
+.safe-t { padding-top: env(safe-area-inset-top); }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+/* 検索欄の「消す」は自前のボタンを出すので、ブラウザ標準の×は隠す（2つ並んでしまう） */
+input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+/* キーボードや外付けキーボードで操作しているとき、今どこを選んでいるかを必ず見せる */
+:focus-visible { outline: 3px solid rgb(var(--blue-text)); outline-offset: 2px; }
+input.outline-none:focus-visible, textarea.outline-none:focus-visible, select.outline-none:focus-visible { outline: 2px solid rgb(var(--blue-text)); outline-offset: 0; }
+[role='dialog']:focus-visible, [data-sheet]:focus-visible { outline: none; }
+
+/* 「視差効果を減らす」を選んでいる端末では、動きを止める */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* 横向きのスマホなど、高さが足りないときは下のタブを低くして中身に場所を譲る */
+@media (max-height: 480px) {
+  .tabbar-h { height: 2.75rem; }
+  .tabbar-h a { flex-direction: row; gap: .375rem; }
+  .tabbar-h svg { width: 18px; height: 18px; }
+}
