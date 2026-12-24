@@ -11,7 +11,6 @@ import { buildBackup, restoreBackup, saveTextFile, stamp } from '../lib/files'
 import { exportKml } from '../lib/importKml'
 import { findLayerMismatches } from '../lib/layerCheck'
 import { fmtDate, today } from '../lib/memoParse'
-import { getPlacesUsage, MONTHLY_STOP } from '../lib/placeSearch'
 import { runPrefLookup, setPrefLookup, usePrefLookup } from '../lib/pref'
 import { clearLocal, useSpots } from '../lib/store'
 import { useSync } from '../lib/sync'
@@ -85,7 +84,6 @@ export default function SettingsView() {
   const [confirmClear, setConfirmClear] = useState(false)
   const noPref = spots.filter((s) => !s.pref).length
   const fromApp = spots.filter((s) => s.origin === 'app').length
-  const usage = getPlacesUsage()
   const [layerCheck, setLayerCheck] = useState(false)
   const mismatches = useMemo(() => findLayerMismatches(spots).length, [spots])
   const [dupCheck, setDupCheck] = useState(false)
@@ -173,7 +171,6 @@ export default function SettingsView() {
         <Section title="このアプリ">
           <button className={row} onClick={() => void onCheckUpdate()}><span>更新を確認</span><span className="text-ink-muted text-sm">版 {__APP_VERSION__}</span></button>
           <p className={note}>地図と、検索で出る場所の候補には通信が必要です。リストとメモは圏外でも見られます。</p>
-          <p className={note}>今月この端末で使った回数: 場所の候補 {usage.suggest.toLocaleString()}回・候補からの登録 {usage.details.toLocaleString()}回（どちらも月10,000回まで無料。{MONTHLY_STOP.toLocaleString()}回で自動的に止めます）</p>
         </Section>
 
         <Section title="データの消去">

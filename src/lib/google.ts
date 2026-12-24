@@ -47,5 +47,11 @@ export function quotaResetAt(now = Date.now()): number {
   return now - (now % 1000) + (86400 - n('hour') * 3600 - n('minute') * 60 - n('second')) * 1000
 }
 
+/** 「明日の17時ごろ」のように書く */
+export function resetLabel(at: number): string {
+  const d = new Date(at)
+  return `${d.toDateString() === new Date().toDateString() ? '今日' : '明日'}の${d.getHours()}時ごろ`
+}
+
 export const loadMapsLib = () => load(() => importLibrary('maps'))
 export const loadPlacesLib = () => load(() => importLibrary('places'))

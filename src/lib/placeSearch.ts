@@ -1,6 +1,6 @@
 import type { Spot } from '../types'
 import { distSq } from './geo'
-import { loadPlacesLib } from './google'
+import { loadPlacesLib, quotaResetAt, resetLabel } from './google'
 import type { Bounds } from './mapEngine'
 import { guessGenre } from './memoParse'
 import { PREF_NAMES } from './prefNames'
@@ -9,6 +9,7 @@ import { PREF_NAMES } from './prefNames'
 // 料金（2026-12-24 に公式の料金表で確認）:
 //  - 候補の問い合わせ: 1回ごとに「Autocomplete Requests」。月10,000回まで無料
 //  - 選んだ場所の詳細: 「Place Details Essentials」。月10,000回まで無料
+// 無料枠を超えないよう、Google Cloud 側でどちらも1日322回（31日で9,982回）の上限をかけてある（2026-12-24）。
 // 文字を打つたびに数えられるので、打ち終わりを少し待ってから問い合わせ、同じ言葉は結果を使い回す。
 // 詳細で取り出す項目は Essentials の範囲だけにする。名前（displayName）は Pro の区分になるので取らず、
 // 候補に付いてくる名前を使う。セッション（sessionToken）は使わない。使うと、終わり方によって
@@ -63,29 +64,6 @@ const suggestCache = new Map<string, PlaceSuggestion[]>()
 const predictions = new Map<string, google.maps.places.PlacePrediction>()
 const detailCache = new Map<string, PlaceHit>()
 
-// ---- 使った回数の控え（この端末の分だけ）。無料枠を超えて請求が出ないよう、手前で止める
-const USAGE_KEY = 'ik-places-usage'
-/** 無料枠（どちらも月10,000回）の手前で止める回数 */
-export const MONTHLY_STOP = 9000
-export interface PlacesUsage { month: string; suggest: number; details: number }
-
-export function getPlacesUsage(): PlacesUsage {
-  const month = new Date().toISOString().slice(0, 7)
-  try {
-    const u = JSON.parse(localStorage.getItem(USAGE_KEY) ?? 'null') as PlacesUsage | null
-    if (u && u.month === month) return u
-  } catch { /* 壊れていたら数え直す */ }
-  return { month, suggest: 0, details: 0 }
-}
-function countUse(kind: 'suggest' | 'details') {
-  const u = getPlacesUsage()
-  u[kind] += 1
-  try { localStorage.setItem(USAGE_KEY, JSON.stringify(u)) } catch { /* 保存できなくても動く */ }
-}
-function checkCap(kind: 'suggest' | 'details') {
-  if (getPlacesUsage()[kind] >= MONTHLY_STOP) throw new Error('local-cap')
-}
-
 /** 候補を問い合わせる最短の文字数（1文字では絞れず、回数だけ増える） */
 export const MIN_QUERY = 2
 
@@ -96,7 +74,6 @@ export async function suggestPlaces(input: string, bias: Bounds | null, origin?:
   const key = `${q}|${bias ? [bias.west, bias.south, bias.east, bias.north].map((n) => n.toFixed(1)).join(',') : ''}|${origin ? `${origin.lat.toFixed(2)},${origin.lng.toFixed(2)}` : ''}`
   const cached = suggestCache.get(key)
   if (cached) return cached
-  checkCap('suggest')
   const { AutocompleteSuggestion } = await loadPlacesLib()
   const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
     input: q,
@@ -107,7 +84,6 @@ export async function suggestPlaces(input: string, bias: Bounds | null, origin?:
     // 基準の場所を渡すと、候補ごとの距離が返ってくる（料金は変わらない）
     ...(origin ? { origin: { lat: origin.lat, lng: origin.lng } } : {}),
   })
-  countUse('suggest') // 断られた問い合わせは数えない（Googleも数えない）
   const out: PlaceSuggestion[] = []
   for (const s of suggestions) {
     const p = s.placePrediction
@@ -127,10 +103,8 @@ export async function placeDetails(s: PlaceSuggestion): Promise<PlaceHit> {
   if (cached) return cached
   const prediction = predictions.get(s.id)
   if (!prediction) throw new Error('候補の情報が見つかりません。もう一度探してください')
-  checkCap('details')
   const place = prediction.toPlace()
   await place.fetchFields({ fields: DETAIL_FIELDS })
-  countUse('details')
   const loc = place.location
   if (!loc) throw new Error('この場所の位置が分かりませんでした')
   const prefName = place.addressComponents?.find((c) => c.types.includes('administrative_area_level_1'))?.longText
@@ -151,12 +125,11 @@ export async function placeDetails(s: PlaceSuggestion): Promise<PlaceHit> {
 export function searchErrorMessage(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e)
   if (m === 'no-key') return 'Googleのキーが設定されていないため、場所の候補は出せません。'
-  if (m === 'local-cap') return `今月この端末で使った回数が ${MONTHLY_STOP.toLocaleString()}回に達したため、場所の候補を止めています（無料枠は月10,000回）。来月になると戻ります。`
   if (m === 'offline' || m === 'timeout') return '通信できませんでした。電波の良い場所でもう一度お試しください。'
   if (/has not been used|is disabled|not enabled|PERMISSION[_ ]DENIED|not authorized|ApiNotActivated/i.test(m)) {
     return 'Googleの場所の候補は、まだ使えません。Google Cloud で「Places API (New)」を有効にし、キーの「API の制限」にも足す必要があります。'
   }
-  if (/quota|RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT/i.test(m)) return '今日の上限に達したため、場所の候補を出せません。明日もう一度お試しください。'
+  if (/quota|RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT/i.test(m)) return `1日の上限に達したため、場所の候補を出せません。${resetLabel(quotaResetAt())}に戻ります。`
   return `場所の候補を出せませんでした。（${m.slice(0, 120)}）`
 }
 

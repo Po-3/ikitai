@@ -17,7 +17,7 @@ import { getMe, locate, locateIfAllowed, meAge, useMe, useSpots } from '../lib/s
 import { useIsDark } from '../lib/theme'
 import type { Spot } from '../types'
 import { showToast } from '../lib/toast'
-import { hasGoogleKey, quotaResetAt } from '../lib/google'
+import { hasGoogleKey, quotaResetAt, resetLabel } from '../lib/google'
 import { getSelected, select, showOnMap, takeSearchAsk, useFlyTick, useSelected } from '../lib/ui'
 import { hasMouse, useIsWide } from '../lib/useWide'
 
@@ -503,7 +503,7 @@ export default function MapView({ active }: { active: boolean }) {
   // 地図が暗い理由の、小さなお知らせ
   const note = resetAt > 0 && quotaNote && (
     <div className="mt-2 pl-3.5 rounded-2xl bg-ink-soft border border-ink-line shadow-md flex items-center text-xs leading-relaxed">
-      <p className="flex-1 py-2">地図の1日の上限に達したため、暗く表示しています。{new Date(resetAt).toDateString() === new Date().toDateString() ? '今日' : '明日'}の{new Date(resetAt).getHours()}時ごろに戻ります。</p>
+      <p className="flex-1 py-2">地図の1日の上限に達したため、暗く表示しています。{resetLabel(resetAt)}に戻ります。</p>
       <button onClick={() => setQuotaNote(false)} aria-label="お知らせを閉じる" className="shrink-0 w-11 h-11 grid place-items-center text-ink-muted">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
