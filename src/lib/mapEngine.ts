@@ -40,8 +40,8 @@ export interface MapOptions {
   /** 長押し（PCでは右クリック）。新しいスポットを置く */
   onLongPress(c: LngLat): void
   onMoveEnd(): void
-  /** キーが使えない・利用の上限に達したなどで、Googleが地図を出せなくなった */
-  onError(): void
+  /** Googleが地図を出せなくなった。'key' はキーが使えない、'quota' は利用の上限に達した */
+  onError(kind: 'key' | 'quota'): void
 }
 
 // 点の色。現在地の青い丸・Googleの店の印（橙・青・緑・灰）と見分けがつくよう、アプリのアイコンのハートの色にする
@@ -91,7 +91,7 @@ const quietPoi = (dark: boolean): google.maps.MapTypeStyle[] => [
 
 export async function createMap(o: MapOptions): Promise<MapEngine> {
   const { Map } = await loadMapsLib()
-  const offAuth = onAuthFailure(o.onError)
+  const offAuth = onAuthFailure(() => o.onError('key'))
   const map = new Map(o.container, {
     center: toLatLng(o.center),
     zoom: o.zoom,
@@ -106,8 +106,13 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     styles: quietPoi(isDark()),
   })
 
-  // 利用の上限などでGoogleが地図の中にエラー表示を出したときも、読み込めない扱いにする
-  const checkError = () => { if (o.container.querySelector('.gm-err-container')) o.onError() }
+  // キーの問題（.gm-err-container）のほか、1日の上限に達したときも、Googleは地図の中に知らせを出す。
+  // 上限のときは、合図（gm_authFailure）も例外も無く、暗い地図の上に「正しく読み込まれませんでした」の窓が出るだけなので、
+  // その窓のボタン（.dismissButton）で見分ける（2026-12-24 に、上限に達した実際の画面で確認）
+  const checkError = () => {
+    if (o.container.querySelector('.gm-err-container')) o.onError('key')
+    else if (o.container.querySelector('.dismissButton')) o.onError('quota')
+  }
   const errorWatch = new MutationObserver(checkError)
   errorWatch.observe(o.container, { childList: true, subtree: true })
 

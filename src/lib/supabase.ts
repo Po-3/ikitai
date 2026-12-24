@@ -17,6 +17,22 @@ if (url && key && typeof window !== 'undefined') {
   if (fromLink || linkError) history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/settings`)
 }
 
+// ログアウトの途中の印。ログインの期限が切れたまま圏外でログアウトすると、Supabase は期限を延ばそうとして30秒近く待ち、
+// そのあとでログインの情報を消す。待っている間にアプリを閉じても、次に開いたときログイン中に戻らないよう、
+// 印が残っていれば、クライアントが読む前にここで消す
+const LEAVING_KEY = 'ik-signing-out'
+export const markLeaving = (on: boolean) => {
+  try { if (on) localStorage.setItem(LEAVING_KEY, '1'); else localStorage.removeItem(LEAVING_KEY) } catch { /* 印が残らないだけ */ }
+}
+if (url && typeof window !== 'undefined') {
+  try {
+    if (localStorage.getItem(LEAVING_KEY)) {
+      localStorage.removeItem(`sb-${new URL(url).hostname.split('.')[0]}-auth-token`)
+      localStorage.removeItem(LEAVING_KEY)
+    }
+  } catch { /* 保存場所が使えなければ、ログインの情報も無い */ }
+}
+
 /** Supabase のクライアント。未設定（.env が無い）なら null で、同期なしのまま全部の機能が動く */
 export const supabase = url && key ? createClient(url, key, { auth: { detectSessionInUrl: false } }) : null
 export const hasSupabase = !!supabase

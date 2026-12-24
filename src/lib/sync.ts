@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import type { Spot } from '../types'
 import { db, getMeta, setMeta, type OutboxItem } from './db'
 import { applyRemote, clearCount, onLocalChange } from './store'
-import { finishLinkLogin, supabase } from './supabase'
+import { finishLinkLogin, markLeaving, supabase } from './supabase'
 import { mergeFirst, mergePull, type RemoteRow } from './syncMerge'
 import { showToast } from './toast'
 
@@ -74,6 +74,7 @@ const authErrorText = (e: { message: string; code?: string }): string => {
 /** ログイン用のメールを送る */
 export async function sendLoginMail(email: string): Promise<string> {
   if (!supabase) return 'クラウド同期は、まだ設定されていません'
+  await leaving
   const { error } = await supabase.auth.signInWithOtp({
     email,
     // リンクをそのまま開いたときに戻ってくる先（このアプリを開いているアドレス）
@@ -85,6 +86,7 @@ export async function sendLoginMail(email: string): Promise<string> {
 /** メールアドレスとパスワードでログインする（パスワードは、メールでログインしたあとに設定で決める） */
 export async function signInWithPassword(email: string, password: string): Promise<string> {
   if (!supabase) return 'クラウド同期は、まだ設定されていません'
+  await leaving
   const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
   return error ? authErrorText(error) : ''
 }
@@ -106,6 +108,7 @@ export async function setPassword(password: string): Promise<string> {
  */
 export async function finishLogin(email: string, input: string): Promise<string> {
   if (!supabase) return 'クラウド同期は、まだ設定されていません'
+  await leaving
   const text = input.trim()
   if (/^https?:\/\//i.test(text)) {
     try {
@@ -137,9 +140,15 @@ export async function finishLogin(email: string, input: string): Promise<string>
 
 /** この端末だけログアウトする（ほかの端末はログインしたまま）。端末の中のスポットはそのまま残る。圏外でもできる */
 export async function signOut() {
-  await supabase?.auth.signOut({ scope: 'local' })
+  // 圏外だと、ログインの情報が消えるまで30秒近くかかることがある。画面は待たずに切り替え、残りは裏で済ませる。
+  // 途中で閉じても、印（markLeaving）があるので、次に開いたときに消える
+  markLeaving(true)
   signedOut()
+  if (!supabase) return
+  leaving = supabase.auth.signOut({ scope: 'local' }).then(() => {}, () => {}).then(() => { leaving = null; markLeaving(false) })
 }
+/** 裏で進めているログアウト。済むまでは、次のログインを始めない（あとから消されないように） */
+let leaving: Promise<void> | null = null
 
 /** ログアウトした状態にする */
 function signedOut() {
@@ -421,6 +430,8 @@ export async function initSync() {
       if (event === 'SIGNED_OUT') signedOut()
       return
     }
+    // ログアウトの途中で電波が戻ると、期限を延ばせた知らせが先に届く。それでログイン中に戻さない
+    if (leaving) return
     const next = session.user.id
     const changed = next !== uid
     login(session.user)

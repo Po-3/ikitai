@@ -99,8 +99,8 @@ export default function MapView({ active }: { active: boolean }) {
   const [origin, setOrigin] = useState<{ lat: number; lng: number; isMe: boolean } | null>(null)
   // 地図に触ったか。現在地が分かるのが遅れたとき、動かしたあとの地図を勝手に戻さないため
   const touched = useRef(false)
-  // 地図を出せない理由。'key' はキーが無い・使えない、'load' は通信などで読み込めない
-  const [failed, setFailed] = useState<'' | 'key' | 'load'>(hasGoogleKey ? '' : 'key')
+  // 地図を出せない理由。'key' はキーが無い・使えない、'quota' はGoogleマップの1日の上限、'load' は通信などで読み込めない
+  const [failed, setFailed] = useState<'' | 'key' | 'quota' | 'load'>(hasGoogleKey ? '' : 'key')
   const [attempt, setAttempt] = useState(0)
   const spots = useSpots()
   const shown = useFiltered()
@@ -181,7 +181,8 @@ export default function MapView({ active }: { active: boolean }) {
         const e = engine.current
         if (!wideRef.current) e?.flyTo([lng, lat], e.getView().zoom, lift(0.3))
       }),
-      onError: () => setFailed('key'),
+      // キーの問題のときも上限と同じ窓が出ることがあるので、キーの問題と分かっていれば、そちらを優先する
+      onError: (kind) => { if (!dead) setFailed((f) => (f === 'key' ? f : kind)) },
       onMoveEnd: () => {
         const e = engine.current
         if (!e) return
@@ -521,12 +522,14 @@ export default function MapView({ active }: { active: boolean }) {
           <div>
             <p className="font-semibold">地図を表示できません</p>
             <p className="text-sm text-ink-muted mt-2 leading-relaxed">
-              {failed === 'key'
+              {failed === 'quota'
+                ? 'Googleマップを使える1日の回数の上限に達したようです。上限は、毎日16〜17時ごろに戻ります。'
+                : failed === 'key'
                 ? 'Googleマップのキーが設定されていないか、このサイトでは使えない設定になっています。'
                 : 'Googleマップを読み込めませんでした。通信できる場所でもう一度お試しください。'}
               <br />{wide ? '一覧とメモは、このままでも見られます。' : 'リストとメモは、このままでも見られます。'}
             </p>
-            {failed === 'load' && (
+            {failed !== 'key' && (
               <button onClick={() => setAttempt((n) => n + 1)} className="mt-4 h-11 px-6 rounded-xl bg-accent-blue text-white font-medium">もう一度読み込む</button>
             )}
           </div>
