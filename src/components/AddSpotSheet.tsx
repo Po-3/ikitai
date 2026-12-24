@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Spot } from '../types'
 import { GENRES, REGIONS } from '../types'
+import { leave, useDirty } from '../lib/discard'
 import { distSq, fmtDist } from '../lib/geo'
 import { layerOfPref } from '../lib/layerCheck'
 import { fmtDate, guessGenre, today } from '../lib/memoParse'
@@ -40,7 +41,8 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
 }) {
   const [name, setName] = useState(at.name ?? '')
   // メモの先頭には、今日の日付を入れておく（マイマップでの書き方「2026.12.24どこで知ったか…」に合わせる）
-  const [memo, setMemo] = useState(() => fmtDate(today()))
+  const [firstMemo] = useState(() => fmtDate(today()))
+  const [memo, setMemo] = useState(firstMemo)
   const nameInput = useRef<HTMLInputElement>(null)
   const memoInput = useRef<HTMLTextAreaElement>(null)
   const [genre, setGenre] = useState(at.genre ?? '')
@@ -52,9 +54,12 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
   // 近くに似た名前があるだけなら、知らせるにとどめる
   const dup = useMemo(() => findDuplicate({ name, lat: at.lat, lng: at.lng }, spots), [name, at.lat, at.lng, spots])
   const similar = useMemo(() => (dup ? undefined : findRegistered({ name, lat: at.lat, lng: at.lng }, spots)), [dup, name, at.lat, at.lng, spots])
-  const openSpot = (id: string) => { onClose(); select(id) }
-  const drag = useBottomSheetDrag(onClose)
-  useBackClose(onClose)
+  // 打ちかけのまま背景などに触れても、黙って捨てない
+  useDirty(name !== (at.name ?? '') || memo !== firstMemo)
+  const close = () => leave(onClose)
+  const openSpot = (id: string) => leave(() => { onClose(); select(id) })
+  const drag = useBottomSheetDrag(close)
+  useBackClose(close)
   const box = useDialogFocus()
   // 名前が入っていればメモの末尾（日付のすぐ後ろ）から、無ければ名前から書き始められるようにする
   useEffect(() => {
@@ -83,7 +88,7 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
   }
 
   return (
-    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : onClose} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
+    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : close} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
       <div
         className={panel ? 'w-full h-full flex flex-col' : 'w-full max-h-[88%] flex flex-col bg-ink-soft rounded-t-3xl mx-auto max-w-lg'}
         style={panel ? undefined : { transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
@@ -142,7 +147,7 @@ export default function AddSpotSheet({ at, onClose, onSaved, panel }: {
             </label>
           </div>
           <div className="grid grid-cols-2 gap-2 pt-1">
-            <button onClick={onClose} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
+            <button onClick={close} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
             <button onClick={() => void save()} disabled={!!dup} className="rounded-xl py-3 font-medium text-white bg-accent-blue disabled:opacity-40">登録</button>
           </div>
         </div>

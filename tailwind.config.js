@@ -19,6 +19,8 @@ export default {
         },
         // green は印や進み具合の線など、文字を載せない場所だけに使う。白い文字を載せるときは greenSolid
         accent: { green: v('green'), greenText: v('green-text'), greenSolid: v('green-solid'), red: v('red'), blue: v('blue') },
+        // 地図の点・一覧の印の色（アプリのアイコンのハートと同じ系統）
+        spot: v('spot'),
         warn: { text: v('warn-text'), bg: v('warn-bg'), line: v('warn-line'), solid: v('warn-solid') },
       },
       // 文字色だけは、暗い画面で背景色より明るくする

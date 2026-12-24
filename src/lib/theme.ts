@@ -30,5 +30,7 @@ export const initTheme = apply
 export const setTheme = (v: ThemePref) => { theme = v; write(THEME_KEY, v); apply() }
 export const setTextSize = (v: TextSize) => { text = v; write(TEXT_KEY, v); apply() }
 export const subscribeTheme = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
+/** いま暗い画面か（端末の設定に合わせているときは、端末側の切り替えにも付いていく） */
+export const useIsDark = () => useSyncExternalStore(subscribeTheme, isDark)
 export const useThemePref = () => useSyncExternalStore(subscribeTheme, () => theme)
 export const useTextSize = () => useSyncExternalStore(subscribeTheme, () => text)

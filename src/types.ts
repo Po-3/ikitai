@@ -13,7 +13,8 @@ export interface Spot {
   memo: string
   /** 登録日 YYYY-MM-DD。マイマップ由来はメモの先頭の日付から読み取る */
   addedAt?: string
-  /** ジャンル。名前からの推定を初期値にし、手で直せる */
+  /** ジャンル。名前からの推定を初期値にし、手で直せる。無いときは表示のときに推定する（lib/genre.ts）。
+   *  空の文字は、手で「未分類」を選んだ印 */
   genre?: string
   /** どこで登録したか */
   origin: 'kml' | 'app'

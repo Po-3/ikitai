@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import DiscardDialog from './components/DiscardDialog'
 import ImportFlow, { ImportDialogs } from './components/ImportFlow'
 import LoginForm from './components/LoginForm'
 import { SpotModal } from './components/SpotSheet'
@@ -85,6 +86,7 @@ function Welcome({ onDone }: { onDone: () => void }) {
 
   return frame(
     <>
+      <img src="./icon-192.png" alt="" className="w-16 h-16 mb-4" />
       <h1 className="text-2xl font-bold">行きたいところ</h1>
       <p className="mt-3 text-ink-muted leading-relaxed">行きたい場所を、地図とメモで管理します。</p>
       <div className="mt-7 space-y-3">
@@ -162,6 +164,7 @@ export default function App() {
         </>
       )}
       <ImportDialogs />
+      <DiscardDialog />
       <SyncToast />
       <ToastHost />
     </div>

@@ -21,6 +21,14 @@ export function directionsUrlByQuery(query: string): string {
     : `https://www.google.com/maps/dir/?api=1&destination=${q}`
 }
 
+/**
+ * その場所を、Googleマップで店名から探すURL。営業時間・写真・口コミ・閉店していないかを確かめるために使う。
+ * 座標だけで開くと、店の情報の無いただのピンになるため、名前で、その場所の近くを探させる
+ */
+export function googleSearchUrl(lat: number, lng: number, name: string): string {
+  return `https://www.google.com/maps/search/${encodeURIComponent(name)}/@${lat},${lng},17z`
+}
+
 /** 地点を表示するURL（経路ではなく場所を開く。iOS=Appleマップ / その他=Googleマップ） */
 export function placeUrl(lat: number, lng: number, label?: string): string {
   return isIOS()

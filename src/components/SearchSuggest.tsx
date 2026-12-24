@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import type { Spot } from '../types'
 import { distSq, fmtDist, fmtKm } from '../lib/geo'
 import { hasGoogleKey } from '../lib/google'
@@ -7,7 +8,10 @@ import { dropRegistered, findDuplicate, MIN_QUERY, placeDetails, searchErrorMess
 import { PREF_NAMES } from '../lib/prefNames'
 import { getSpots } from '../lib/store'
 import { showToast } from '../lib/toast'
+import { genreOf } from '../lib/genre'
+import { memoPreview } from '../lib/memoParse'
 import { hasMouse } from '../lib/useWide'
+import GenreIcon from './GenreIcon'
 import Spinner from './Spinner'
 
 interface Props {
@@ -50,6 +54,7 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   const [error, setError] = useState('')
   const [picking, setPicking] = useState('')
   const query = q.trim()
+  const navigate = useNavigate()
 
   // 言葉が空のあいだは、付近のスポットを近い順に出す
   const near = useMemo(() => {
@@ -119,12 +124,12 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
 
   // 行の補足。距離が分かるときは先頭に出す
   const spotSub = (s: Spot, d?: number) =>
-    [d != null ? fmtDist(d) : '', s.pref && s.pref !== '00' ? PREF_NAMES[s.pref] : s.region, s.memo.replace(/\n/g, ' ')].filter(Boolean).join(' ・ ')
+    [d != null ? fmtDist(d) : '', s.pref && s.pref !== '00' ? PREF_NAMES[s.pref] : s.region, memoPreview(s.memo, s.addedAt)].filter(Boolean).join(' ・ ')
 
-  // 登録済みのスポットの行。左は地図の点と同じ青い丸、右に「登録済」
+  // 登録済みのスポットの行。左は地図の点と同じジャンルの印、右に「登録済」
   const spotRow = (s: Spot, d?: number) => (
     <button key={s.id} className={rowClass} onClick={() => onOpenSpot(s.id)}>
-      <span className="shrink-0 w-3.5 h-3.5 rounded-full bg-accent-blue border-2 border-white shadow" aria-hidden="true" />
+      <GenreIcon genre={genreOf(s)} className="w-8 h-8" />
       <span className="min-w-0 flex-1">
         <span className="block font-medium leading-snug truncate">{s.name}</span>
         <span className="block text-xs text-ink-muted truncate">{spotSub(s, d)}</span>
@@ -136,7 +141,7 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   // 未登録の場所（Googleの候補）の行。左は白抜きのピン、右に「未登録」
   const placeRow = (p: PlaceSuggestion) => (
     <button key={p.id} className={rowClass} onClick={() => void pick(p)} disabled={!!picking}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-ink-muted -mx-0.5" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-ink-muted mx-[7px]" aria-hidden="true">
         <path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" />
       </svg>
       <span className="min-w-0 flex-1">
@@ -187,7 +192,9 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
     <div className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden" aria-live="polite">
       <div ref={list} className="overflow-y-auto py-1" style={{ maxHeight: maxH ?? '46vh' }}>
         {rows.map((r) => r.el)}
-        {matches.length > SHOW_MATCHES && <p className="px-4 py-1 text-xs text-ink-muted">登録済はほか {(matches.length - SHOW_MATCHES).toLocaleString()}件。地図の点か「リスト」で見られます。</p>}
+        {matches.length > SHOW_MATCHES && (
+          <button onClick={() => navigate('/list')} className="w-full text-left px-4 min-h-11 text-sm font-medium text-accent-blue active:bg-ink-card hover:bg-ink-card">登録済みの {matches.length.toLocaleString()}件をすべてリストで見る ›</button>
+        )}
 
         {hasGoogleKey && query.length < MIN_QUERY && <p className={msg}>{MIN_QUERY}文字以上で、未登録の場所も探します。</p>}
         {error && <p className={`${msg} !text-accent-red`}>{error}</p>}

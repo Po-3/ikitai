@@ -12,11 +12,13 @@ import { useEffect, useRef } from 'react'
  *   着いたら、何も表示するものが無いので、もう1つ自動で戻る（「戻る」が1回空振りしないように）
  * - 履歴の操作は非同期なので、外している最中に次の画面が開いたら、外し終わるのを待ってから積む
  *
+ * - 閉じる処理が false を返したら（書きかけがあって確認を出したとき）、閉じずに1件を積み直す
+ *
  * 履歴の状態には、ルーター（react-router）が使っている内容をそのまま引き継いだうえで印を足す。
  * 引き継がないと、ルーターが「何番目のページか」を見失う。
  */
 let seq = 0
-const active = new Map<number, () => void>() // 積んである画面の番号 → 閉じる処理
+const active = new Map<number, () => void | boolean>() // 積んである画面の番号 → 閉じる処理
 let busy = false // こちらで history.back() を呼んで、その完了（popstate）を待っている
 const waiting: (() => void)[] = []
 
@@ -41,7 +43,10 @@ if (typeof window !== 'undefined') {
     if (top != null) {
       const close = active.get(top)!
       active.delete(top)
-      close()
+      if (close() === false) {
+        window.history.pushState({ ...(window.history.state ?? {}), mhOverlay: top }, '')
+        active.set(top, close)
+      }
       return
     }
     // もう開いていない画面の1件に着いた: 見せるものが無いので、もう1つ戻る
@@ -58,7 +63,7 @@ if (typeof window !== 'undefined') {
   })
 }
 
-export function useBackClose(onClose: () => void, enabled = true) {
+export function useBackClose(onClose: () => void | boolean, enabled = true) {
   const ref = useRef(onClose)
   ref.current = onClose
   useEffect(() => {

@@ -52,6 +52,16 @@ export function guessGenre(name: string): string | undefined {
   return undefined
 }
 
+/**
+ * 一覧に出すメモ。先頭の日付が登録日と同じなら省く（登録日は別に出しているので、同じ日付が2つ並ばないように）。
+ * 見せ方だけの話で、保存してあるメモは変えない
+ */
+export function memoPreview(memo: string, addedAt?: string): string {
+  const first = findDates(memo)[0]
+  const lead = first && first.date === addedAt && /^[\s[［]*$/.test(memo.slice(0, first.start))
+  return (lead ? memo.slice(first.end).replace(/^[\]］\s、。:：]+/, '') : memo).replace(/\s*\n\s*/g, ' ').trim()
+}
+
 /** 今日の日付 YYYY-MM-DD（端末の時刻で） */
 export function today(): string {
   const d = new Date()

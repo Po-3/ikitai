@@ -5,11 +5,14 @@ import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'r
 const SHEET_CLOSE_DRAG_DISTANCE = 56
 const SHEET_CLOSE_DRAG_VELOCITY = 0.45
 
-export function useBottomSheetDrag(onClose: () => void) {
+/** onExpand: ハンドルを上へドラッグした・押したとき（シートを広げる）。無ければ、下へ閉じるだけ */
+export function useBottomSheetDrag(onClose: () => void, onExpand?: () => void) {
   const startY = useRef(0)
   const startAt = useRef(0)
   const offsetRef = useRef(0)
+  const rawRef = useRef(0)
   const dragging = useRef(false)
+  const touchedAt = useRef(0)
   const cleanupMouse = useRef<(() => void) | null>(null)
   const [offset, setOffset] = useState(0)
 
@@ -29,12 +32,14 @@ export function useBottomSheetDrag(onClose: () => void) {
     startY.current = clientY
     startAt.current = performance.now()
     offsetRef.current = 0
+    rawRef.current = 0
     setOffset(0)
   }
 
   const move = (clientY: number) => {
     if (!dragging.current) return
-    const next = Math.max(0, clientY - startY.current)
+    rawRef.current = clientY - startY.current
+    const next = Math.max(0, rawRef.current)
     offsetRef.current = next
     setOffset(next)
   }
@@ -44,6 +49,11 @@ export function useBottomSheetDrag(onClose: () => void) {
     dragging.current = false
     const elapsed = Math.max(1, performance.now() - startAt.current)
     const velocity = offsetRef.current / elapsed
+    if (onExpand && (rawRef.current < -30 || (Math.abs(rawRef.current) < 4 && elapsed < 400))) {
+      reset()
+      onExpand()
+      return
+    }
     if (offsetRef.current >= SHEET_CLOSE_DRAG_DISTANCE || velocity >= SHEET_CLOSE_DRAG_VELOCITY) {
       close()
       return
@@ -52,7 +62,8 @@ export function useBottomSheetDrag(onClose: () => void) {
   }
 
   const onMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    // 指で触れた直後に届く、マウスのまねの合図は無視する（1回押したのに2回動くのを防ぐ）
+    if (e.button !== 0 || Date.now() - touchedAt.current < 800) return
     e.preventDefault()
     cleanupMouse.current?.()
     begin(e.clientY)
@@ -86,7 +97,7 @@ export function useBottomSheetDrag(onClose: () => void) {
     if (offsetRef.current > 0) e.preventDefault()
   }
 
-  const onTouchEnd = () => finish()
+  const onTouchEnd = () => { touchedAt.current = Date.now(); finish() }
   const onTouchCancel = () => reset()
 
   useEffect(() => () => cleanupMouse.current?.(), [])

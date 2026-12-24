@@ -8,7 +8,12 @@ export default function ToastHost() {
   // 読み上げに伝わるよう、中身が無いときも領域は置いておく（あとから領域ごと足すと読まれない端末がある）
   return (
     <div role="status" aria-live="polite" className="pointer-events-none absolute left-0 right-0 bottom-24 lg:bottom-8 z-[70] px-4 flex flex-col items-center gap-2">
-      {toasts.map((t) => (
+      {toasts.map((t) => t.action ? (
+        <div key={t.id} className="pointer-events-auto max-w-sm rounded-xl pl-4 pr-1.5 py-1.5 text-sm font-medium leading-snug shadow-xl bg-ink-text text-ink flex items-center gap-3">
+          <span className="min-w-0 break-words">{t.message}</span>
+          <button onClick={() => { dismissToast(t.id); t.action!.run() }} className="shrink-0 h-9 px-3.5 rounded-lg bg-ink text-ink-text font-semibold">{t.action.label}</button>
+        </div>
+      ) : (
         <button
           key={t.id}
           onClick={() => dismissToast(t.id)}

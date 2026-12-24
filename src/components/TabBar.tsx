@@ -1,5 +1,6 @@
-import { NavLink } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { NavLink, useNavigate } from 'react-router-dom'
+import type { MouseEvent, ReactNode } from 'react'
+import { hasUnsaved, leave } from '../lib/discard'
 
 const tabs: { to: string; label: string; icon: ReactNode }[] = [
   { to: '/map', label: '地図', icon: <Pin /> },
@@ -7,7 +8,14 @@ const tabs: { to: string; label: string; icon: ReactNode }[] = [
   { to: '/settings', label: '設定', icon: <Gear /> },
 ]
 
+/** 書きかけがあるときは、移る前にたずねる */
+function useGuardedNav() {
+  const navigate = useNavigate()
+  return (to: string) => (e: MouseEvent) => { if (hasUnsaved()) { e.preventDefault(); leave(() => navigate(to)) } }
+}
+
 export default function TabBar() {
+  const guard = useGuardedNav()
   return (
     <nav
       aria-label="メインメニュー"
@@ -19,6 +27,7 @@ export default function TabBar() {
           <NavLink
             key={t.to}
             to={t.to}
+            onClick={guard(t.to)}
             className={({ isActive }) =>
               `flex flex-col items-center justify-center gap-0.5 whitespace-nowrap text-[0.6875rem] ${isActive ? 'text-accent-blue' : 'text-ink-muted'}`
             }
@@ -34,12 +43,13 @@ export default function TabBar() {
 
 /** パソコン用の、左端の縦のメニュー。一覧は地図の横にいつも出ているので、「リスト」は置かない */
 export function SideRail() {
+  const guard = useGuardedNav()
   const item = ({ isActive }: { isActive: boolean }) =>
     `w-14 py-2 rounded-2xl flex flex-col items-center gap-1 text-[0.6875rem] hover:bg-ink-card ${isActive ? 'text-accent-blue bg-ink-card font-medium' : 'text-ink-muted'}`
   return (
     <nav aria-label="メインメニュー" className="shrink-0 w-[72px] h-full bg-ink-soft border-r border-ink-line flex flex-col items-center py-3 gap-1">
-      <NavLink to="/map" className={item}><Pin /><span>地図</span></NavLink>
-      <NavLink to="/settings" className={(a) => `${item(a)} mt-auto`}><Gear /><span>設定</span></NavLink>
+      <NavLink to="/map" onClick={guard('/map')} className={item}><Pin /><span>地図</span></NavLink>
+      <NavLink to="/settings" onClick={guard('/settings')} className={(a) => `${item(a)} mt-auto`}><Gear /><span>設定</span></NavLink>
     </nav>
   )
 }

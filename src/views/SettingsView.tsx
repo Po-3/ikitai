@@ -10,6 +10,7 @@ import { checkForUpdate, applyUpdate } from '../lib/appUpdate'
 import { buildBackup, restoreBackup, saveTextFile, stamp } from '../lib/files'
 import { exportKml } from '../lib/importKml'
 import { findLayerMismatches } from '../lib/layerCheck'
+import { fmtDate, today } from '../lib/memoParse'
 import { getPlacesUsage, MONTHLY_STOP } from '../lib/placeSearch'
 import { runPrefLookup, setPrefLookup, usePrefLookup } from '../lib/pref'
 import { clearLocal, useSpots } from '../lib/store'
@@ -28,8 +29,35 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-const row = 'w-full text-left px-4 py-3 min-h-12 flex items-center justify-between gap-3 active:bg-ink-card disabled:opacity-50'
+const row = 'w-full text-left px-4 py-3 min-h-12 flex items-center justify-between gap-3 active:bg-ink-card hover:bg-ink-card'
 const note = 'px-4 py-2.5 text-xs text-ink-muted leading-relaxed'
+const chevron = <span className="text-ink-muted" aria-hidden="true">›</span>
+
+/** 項目の名前と、その下の短い説明 */
+function Text({ title, sub, danger }: { title: string; sub?: ReactNode; danger?: boolean }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className={`block ${danger ? 'text-accent-red' : ''}`}>{title}</span>
+      {sub && <span className="block mt-0.5 text-xs text-ink-muted leading-relaxed">{sub}</span>}
+    </span>
+  )
+}
+
+/** 見直しの項目。直すものがあれば数を目立たせて押せるように、無ければ「済み」とだけ出す */
+function CheckRow({ title, sub, count, unit, onClick }: { title: string; sub: string; count: number; unit: string; onClick: () => void }) {
+  if (!count) return <div className="px-4 py-3 min-h-12 flex items-center justify-between gap-3"><span>{title}</span><span className="text-sm text-accent-greenText">✓ ありません</span></div>
+  return (
+    <button className={row} onClick={onClick}>
+      <Text title={title} sub={sub} />
+      <span className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium bg-warn-bg text-warn-text border border-warn-line">{count.toLocaleString()}{unit}</span>
+      {chevron}
+    </button>
+  )
+}
+
+/** 最後にマイマップ用のKMLを書き出した日（この端末で） */
+const EXPORT_KEY = 'ik-last-export'
+const lastExport = (): string => { try { return localStorage.getItem(EXPORT_KEY) ?? '' } catch { return '' } }
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
   return (
@@ -37,7 +65,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
       <span>{label}</span>
       <div role="group" aria-label={label} className="rounded-full bg-ink-card p-0.5 flex">
         {options.map((o) => (
-          <button key={o.v} onClick={() => onChange(o.v)} aria-pressed={value === o.v} className={`px-3 h-8 rounded-full text-sm ${value === o.v ? 'bg-ink-soft shadow-sm font-medium' : 'text-ink-muted'}`}>
+          <button key={o.v} onClick={() => onChange(o.v)} aria-pressed={value === o.v} className={`px-3 h-9 rounded-full text-sm ${value === o.v ? 'bg-ink-soft shadow-sm font-medium' : 'text-ink-muted'}`}>
             {o.label}
           </button>
         ))}
@@ -61,10 +89,16 @@ export default function SettingsView() {
   const [layerCheck, setLayerCheck] = useState(false)
   const mismatches = useMemo(() => findLayerMismatches(spots).length, [spots])
   const [dupCheck, setDupCheck] = useState(false)
+  const [exported, setExported] = useState(lastExport)
   const dups = useMemo(() => findDupGroups(spots).length, [spots])
 
   const onExportKml = async () => {
-    if (await saveTextFile(`行きたいところ_${stamp()}.kml`, await exportKml(), 'application/vnd.google-earth.kml+xml')) showToast('KMLを書き出しました', 'success')
+    if (await saveTextFile(`行きたいところ_${stamp()}.kml`, await exportKml(), 'application/vnd.google-earth.kml+xml')) {
+      const day = fmtDate(today())
+      try { localStorage.setItem(EXPORT_KEY, day) } catch { /* 控えが残らないだけ */ }
+      setExported(day)
+      showToast('KMLを書き出しました', 'success')
+    }
   }
   const onBackup = async () => {
     if (await saveTextFile(`ikitai-backup-${stamp()}.json`, await buildBackup(), 'application/json')) showToast('バックアップを書き出しました', 'success')
@@ -79,75 +113,10 @@ export default function SettingsView() {
     <Screen>
       <div className="h-full overflow-y-auto pb-8" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <h1 className="px-4 pt-4 text-2xl font-bold">設定</h1>
-
-        <Section title="登録している数">
-          <div className="px-4 py-3 grid grid-cols-2 text-center">
-            <div><div className="text-xl font-semibold">{spots.length.toLocaleString()}</div><div className="text-xs text-ink-muted">行きたいところ</div></div>
-            <div><div className="text-xl font-semibold">{fromApp.toLocaleString()}</div><div className="text-xs text-ink-muted">うち、このアプリで登録</div></div>
-          </div>
-        </Section>
+        <p className="px-4 mt-1 text-sm text-ink-muted">{spots.length.toLocaleString()}件を登録中{fromApp > 0 && `（うち、このアプリで登録 ${fromApp.toLocaleString()}件）`}</p>
 
         <Section title="同期（スマホとパソコンで同じ内容を見る）">
           <SyncSection />
-        </Section>
-
-        <Section title="Googleマイマップ">
-          <ImportFlow className={row}><span>マイマップのKMLを読み込む</span><span className="text-ink-muted">›</span></ImportFlow>
-          <p className={note}>読み込み直しても、アプリで書いたメモ・アプリで登録したスポットは消えません。マイマップ側で増えた分と変わった分だけを取り込みます。</p>
-          <button className={row} onClick={() => setDupCheck(true)} disabled={!dups}>
-            <span>同じスポットの見直し</span>
-            <span className="flex items-center gap-2 text-ink-muted">
-              {dups > 0 && <span className="rounded-full px-2.5 py-0.5 text-xs font-medium bg-warn-bg text-warn-text border border-warn-line">{dups.toLocaleString()}組</span>}
-              ›
-            </span>
-          </button>
-          <p className={note}>
-            {dups
-              ? `同じ名前で、同じ場所（約100m以内）に登録されているスポットが ${dups.toLocaleString()}組あります。1組ずつ確かめて、1件にまとめるか、そのまま残すかを選べます。`
-              : '同じ名前・同じ場所のスポットはありません。'}
-          </p>
-          <button className={row} onClick={() => void onExportKml()} disabled={!spots.length}><span>マイマップ用のKMLを書き出す</span><span className="text-ink-muted">›</span></button>
-          <p className={note}>マイマップの「インポート」で読ませると、地方別のレイヤ・ピンの色のまま、元の形で見られます。アプリで登録したスポットは青いピンになり、メモの先頭に登録日が入ります。</p>
-        </Section>
-
-        <Section title="バックアップ">
-          <button className={row} onClick={() => void onBackup()} disabled={!spots.length}><span>バックアップを書き出す</span><span className="text-ink-muted">›</span></button>
-          <button className={row} onClick={() => restoreInput.current?.click()}><span>バックアップから戻す</span><span className="text-ink-muted">›</span></button>
-          <input ref={restoreInput} type="file" accept=".json,application/json" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void f.text().then(setRestoreText) }} />
-          <p className={note}>
-            {signedIn
-              ? 'バックアップは、いまの内容を1つのファイルに控えておくものです。ログイン中に「バックアップから戻す」と、ほかの端末の内容も同じように置き換わります。'
-              : 'スポットとメモは、この端末の中だけに保存されています。ほかの端末と自動で揃えるには、上の「同期」でログインしてください。ログインせずに移すときは、バックアップを書き出して、もう一方で戻します。'}
-          </p>
-        </Section>
-
-        <Section title="都道府県">
-          <label className={`${row} cursor-pointer`}>
-            <span>都道府県を自動で調べる</span>
-            <input type="checkbox" className="w-5 h-5" checked={pref.enabled} onChange={(e) => setPrefLookup(e.target.checked)} />
-          </label>
-          <p className={note}>
-            {pref.running
-              ? `調べています… ${pref.done.toLocaleString()} / ${pref.total.toLocaleString()}件`
-              : noPref ? `まだ調べていないスポットが ${noPref.toLocaleString()}件あります。` : 'すべてのスポットの都道府県が分かっています。'}
-            {' '}スポットの緯度・経度だけを国土地理院のサーバーへ送って調べます。名前とメモは送りません。
-          </p>
-          {pref.enabled && !pref.running && noPref > 0 && (
-            <button className={row} onClick={() => void runPrefLookup()}><span>いますぐ調べる</span><span className="text-ink-muted">›</span></button>
-          )}
-          <button className={row} onClick={() => setLayerCheck(true)} disabled={!mismatches}>
-            <span>レイヤの見直し</span>
-            <span className="flex items-center gap-2 text-ink-muted">
-              {mismatches > 0 && <span className="rounded-full px-2.5 py-0.5 text-xs font-medium bg-warn-bg text-warn-text border border-warn-line">{mismatches.toLocaleString()}件</span>}
-              ›
-            </span>
-          </button>
-          <p className={note}>
-            {mismatches
-              ? `都道府県から見て、いつもと違うレイヤ（地方）に入っているスポットが ${mismatches.toLocaleString()}件あります。1件ずつ確かめて、移すかそのままにするかを選べます。`
-              : 'レイヤ（地方）と都道府県が合わないスポットはありません。'}
-          </p>
         </Section>
 
         <Section title="見た目">
@@ -155,11 +124,57 @@ export default function SettingsView() {
           <Segmented<TextSize> label="文字の大きさ" value={text} onChange={setTextSize} options={[{ v: 'm', label: '標準' }, { v: 'l', label: '大' }, { v: 'xl', label: '特大' }]} />
         </Section>
 
+        <Section title="登録内容の見直し">
+          <CheckRow title="同じスポット" count={dups} unit="組" onClick={() => setDupCheck(true)} sub="名前と場所（約100m以内）が同じもの。まとめるか残すかを1組ずつ選べます。" />
+          <CheckRow title="レイヤと都道府県が合わないスポット" count={mismatches} unit="件" onClick={() => setLayerCheck(true)} sub="いつもと違う地方に入っているもの。移すかそのままかを1件ずつ選べます。" />
+        </Section>
+
+        <Section title="Googleマイマップ">
+          <button className={`${row} disabled:opacity-50`} onClick={() => void onExportKml()} disabled={!spots.length}>
+            <Text title="マイマップ用のKMLを書き出す" sub={`マイマップの「インポート」で、レイヤもピンの色も元の形に戻せます。${exported ? `前回 ${exported}` : ''}`} />{chevron}
+          </button>
+          <ImportFlow className={row}>
+            <Text title="マイマップのKMLを読み込む" sub="増えた分と変わった分だけを取り込みます。アプリで書いたメモと、登録したスポットは消えません。" />{chevron}
+          </ImportFlow>
+        </Section>
+
+        <Section title="バックアップ">
+          <button className={`${row} disabled:opacity-50`} onClick={() => void onBackup()} disabled={!spots.length}>
+            <Text title="バックアップを書き出す" sub="いまの内容を丸ごと、1つのファイルに控えます。" />{chevron}
+          </button>
+          <button className={row} onClick={() => restoreInput.current?.click()}>
+            <Text title="バックアップから戻す" sub={signedIn ? 'いまの内容と置き換えます。ほかの端末の内容も同じように置き換わります。' : 'いまの内容と置き換えます。'} />{chevron}
+          </button>
+          <input ref={restoreInput} type="file" accept=".json,application/json" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void f.text().then(setRestoreText) }} />
+        </Section>
+
+        <Section title="都道府県">
+          <label className={`${row} cursor-pointer`}>
+            <Text title="都道府県を自動で調べる" sub="緯度と経度だけを国土地理院へ送ります。名前とメモは送りません。" />
+            <input type="checkbox" role="switch" className="peer sr-only" checked={pref.enabled} onChange={(e) => setPrefLookup(e.target.checked)} />
+            <span className="shrink-0 w-[3.125rem] h-[1.875rem] rounded-full bg-ink-line p-0.5 transition-colors peer-checked:bg-accent-green peer-focus-visible:ring-2 peer-focus-visible:ring-accent-blue peer-checked:[&>span]:translate-x-5" aria-hidden="true">
+              <span className="block w-[1.625rem] h-[1.625rem] rounded-full bg-white shadow transition-transform" />
+            </span>
+          </label>
+          {(pref.running || noPref > 0) && (
+            <p className={note} aria-live="polite">
+              {pref.running ? `調べています… ${pref.done.toLocaleString()} / ${pref.total.toLocaleString()}件` : `まだ調べていないスポットが ${noPref.toLocaleString()}件あります。`}
+            </p>
+          )}
+          {pref.enabled && !pref.running && noPref > 0 && (
+            <button className={row} onClick={() => void runPrefLookup()}><span>いますぐ調べる</span>{chevron}</button>
+          )}
+        </Section>
+
         <Section title="このアプリ">
           <button className={row} onClick={() => void onCheckUpdate()}><span>更新を確認</span><span className="text-ink-muted text-sm">版 {__APP_VERSION__}</span></button>
-          <p className={note}>地図と、検索窓に出る場所の候補は、Googleマップを使います。どちらも通信が必要で、圏外では地図は出ません（リストとメモは圏外でも見られます）。画面の色（明るい・暗い）を変えたときは、アプリを開き直すと地図にも反映されます。</p>
+          <p className={note}>地図と、検索で出る場所の候補には通信が必要です。リストとメモは圏外でも見られます。</p>
           <p className={note}>今月この端末で使った回数: 場所の候補 {usage.suggest.toLocaleString()}回・候補からの登録 {usage.details.toLocaleString()}回（どちらも月10,000回まで無料。{MONTHLY_STOP.toLocaleString()}回で自動的に止めます）</p>
-          <button className={`${row} text-accent-red`} onClick={() => setConfirmClear(true)} disabled={!spots.length}>この端末のスポットをすべて消す</button>
+        </Section>
+
+        <Section title="データの消去">
+          <button className={`${row} disabled:opacity-50`} onClick={() => setConfirmClear(true)} disabled={!spots.length}><Text danger title="この端末のスポットをすべて消す" /></button>
         </Section>
       </div>
 

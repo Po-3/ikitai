@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AddSpotSheet, { type AddTarget } from '../components/AddSpotSheet'
-import FilterBar from '../components/FilterBar'
+import AreaSheet from '../components/AreaSheet'
+import FilterBar, { SortChip } from '../components/FilterBar'
+import PlacingBar from '../components/PlacingBar'
 import SearchSuggest from '../components/SearchSuggest'
 import SpotList from '../components/SpotList'
 import { SpotDock, SpotPanel } from '../components/SpotSheet'
 import Spinner from '../components/Spinner'
-import { getFilters, setFilters, useFiltered, useFilters } from '../lib/filters'
-import { createMap, type LngLat, type MapEngine } from '../lib/mapEngine'
+import { leave } from '../lib/discard'
+import { getFilters, resetFilters, setFilters, useFiltered, useFilters } from '../lib/filters'
+import { distSq } from '../lib/geo'
+import { genreOf } from '../lib/genre'
+import { createMap, type Bounds, type LngLat, type MapEngine } from '../lib/mapEngine'
 import { getMe, locate, useMe, useSpots } from '../lib/store'
+import { useIsDark } from '../lib/theme'
 import { showToast } from '../lib/toast'
 import { hasGoogleKey } from '../lib/google'
 import { getSelected, select, showOnMap, useFlyTick, useSelected } from '../lib/ui'
@@ -15,6 +21,8 @@ import { hasMouse, useIsWide } from '../lib/useWide'
 
 // 前回見ていた位置。縮尺はGoogleマップの数え方
 const VIEW_KEY = 'ik-gmap-view'
+// パソコンの一覧を「地図の範囲」だけにするか
+const AREA_KEY = 'ik-area-list'
 // 現在地から始めるときの縮尺（まわり数kmが入る）
 const ME_ZOOM = 13
 // ほかのアプリからこれだけ時間をあけて戻ったら、開き直したのと同じに扱って現在地へ戻す
@@ -34,8 +42,20 @@ function savedView(): { center: LngLat; zoom: number } {
 export default function MapView({ active }: { active: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const engine = useRef<MapEngine | null>(null)
-  const [ready, setReady] = useState(false)
+  // 地図の準備ができたか。0 はまだ、それ以外は何回目に作った地図か。
+  // 真偽で持つと、作り直しがすぐ終わったときに「変わっていない」とみなされ、新しい地図へ点を入れ直す処理が動かない
+  const [ready, setReady] = useState(0)
+  const built = useRef(0)
   const [adding, setAdding] = useState<AddTarget | null>(null)
+  // ＋ボタンで、登録する場所を地図の中央のピンに合わせているところか
+  const [placing, setPlacing] = useState(false)
+  // スマホの「この範囲」の一覧を開いているか
+  const [areaOpen, setAreaOpen] = useState(false)
+  // パソコンの一覧を、地図に見えている範囲だけにするか（選んだほうを覚えておく）
+  const [areaOnly, setAreaOnlyState] = useState(() => { try { return localStorage.getItem(AREA_KEY) === '1' } catch { return false } })
+  const setAreaOnly = (on: boolean) => { setAreaOnlyState(on); try { localStorage.setItem(AREA_KEY, on ? '1' : '0') } catch { /* 保存できなくても、この起動中は効く */ } }
+  // いま地図に見えている範囲（地図が止まるたびに更新する）
+  const [view, setView] = useState<{ bounds: Bounds; center: { lat: number; lng: number } } | null>(null)
   // 検索窓の下の候補の一覧を出しているか
   const [suggesting, setSuggesting] = useState(false)
   const [locating, setLocating] = useState(false)
@@ -61,21 +81,45 @@ export default function MapView({ active }: { active: boolean }) {
   const me = useMe()
   const selected = useMemo(() => spots.find((s) => s.id === selectedId) ?? null, [spots, selectedId])
 
+  const refreshView = () => {
+    const e = engine.current, bounds = e?.getBounds()
+    if (!e || !bounds) return
+    const [lng, lat] = e.getView().center
+    setView({ bounds, center: { lat, lng } })
+  }
+  // 範囲の一覧から1件開くと、地図がそこへ動く。それで一覧の中身や順番まで変わると、閉じて次を見るときに見失うので、
+  // 自分で地図を動かすまでは、開く前の一覧のままにする
+  const movedByHand = useRef(false)
+  const holdList = useRef(false)
+  holdList.current = areaOpen || (wide && areaOnly)
+  // 見えている範囲のスポット。地図の中心から近い順
+  const inView = useMemo(() => {
+    if (!view) return []
+    const { bounds: b, center } = view
+    return shown.filter((s) => s.lat >= b.south && s.lat <= b.north && s.lng >= b.west && s.lng <= b.east)
+      .map((s) => ({ s, d: distSq(center, s) })).sort((x, y) => x.d - y.d).map((x) => x.s)
+  }, [shown, view])
+  // 地図の色（明るい・暗い）は作るときにしか決められないので、変わったら同じ位置で作り直す
+  const dark = useIsDark()
+
   useEffect(() => {
     if (!hasGoogleKey) return
     let dead = false
     setFailed('')
+    const again = built.current > 0
     // 現在地がもう分かっていれば、そこから始める（分かるのが後になったら、分かった時点で動かす）
-    const at = getSelected() ? null : getMe()
+    const at = again || getSelected() ? null : getMe()
     const v = at ? { center: [at.lng, at.lat] as LngLat, zoom: ME_ZOOM } : savedView()
     void createMap({
       container: box.current!,
       center: v.center,
       zoom: v.zoom,
-      onSpotClick: (id) => { setSuggesting(false); select(id) },
-      onBlankClick: () => { setSuggesting(false); select(null) },
-      onLongPress: ([lng, lat]) => {
+      // 編集の途中なら、別のスポットや何も無いところに触れても、黙って捨てずにたずねる
+      onSpotClick: (id) => leave(() => { setSuggesting(false); if (!placingRef.current) select(id) }),
+      onBlankClick: () => leave(() => { setSuggesting(false); select(null) }),
+      onLongPress: ([lng, lat]) => leave(() => {
         setSuggesting(false)
+        setPlacing(false)
         // 開いていたスポットの詳細は閉じる（登録の画面の下に残さない）
         select(null)
         // 検索窓に言葉が入っていれば、名前として入れておく（打ち直さずに済むように）
@@ -84,26 +128,27 @@ export default function MapView({ active }: { active: boolean }) {
         // パソコンでは登録の画面が地図に重ならないので、地図は動かさない
         const e = engine.current
         if (!wideRef.current) e?.flyTo([lng, lat], e.getView().zoom, lift(0.3))
-      },
+      }),
       onError: () => setFailed('key'),
       onMoveEnd: () => {
         const e = engine.current
         if (!e) return
+        if (!(getSelected() && holdList.current && !movedByHand.current)) refreshView()
         try { localStorage.setItem(VIEW_KEY, JSON.stringify(e.getView())) } catch { /* 保存できなくても動く */ }
       },
     }).then((e) => {
       if (dead) { e.destroy(); return }
       engine.current = e
-      setReady(true)
+      setReady(++built.current)
     }).catch(() => { if (!dead) setFailed('load') })
-    return () => { dead = true; engine.current?.destroy(); engine.current = null; setReady(false) }
-  }, [attempt])
+    return () => { dead = true; engine.current?.destroy(); engine.current = null; setReady(0) }
+  }, [attempt, dark])
 
   // 絞り込みの結果を点にする。選んでいるスポットは、絞り込みから外れていても点を残す
   useEffect(() => {
     if (!ready) return
     const list = selected && !shown.includes(selected) ? [...shown, selected] : shown
-    engine.current?.setDots(list.map((s) => ({ id: s.id, lng: s.lng, lat: s.lat })))
+    engine.current?.setDots(list.map((s) => ({ id: s.id, lng: s.lng, lat: s.lat, name: s.name, genre: genreOf(s) })))
   }, [ready, shown, selected])
 
   // 選んだスポットにピンを立て、下のシートに隠れない位置へ寄せる
@@ -112,8 +157,9 @@ export default function MapView({ active }: { active: boolean }) {
     const e = engine.current
     if (!ready || !e) return
     if (!selected) { e.select(null); return }
+    movedByHand.current = false
     const c: LngLat = [selected.lng, selected.lat]
-    e.select(c)
+    e.select(c, selected.name)
     const fromList = flyTick !== lastFly.current
     lastFly.current = flyTick
     const offset = lift(0.2)
@@ -131,7 +177,7 @@ export default function MapView({ active }: { active: boolean }) {
     if (!ready || !e) return
     if (adding) e.select([adding.lng, adding.lat])
     // 登録をやめたら、ピンは選んでいるスポットへ戻す（無ければ消す）
-    else e.select(selected ? [selected.lng, selected.lat] : null)
+    else e.select(selected ? [selected.lng, selected.lat] : null, selected?.name)
   }, [ready, adding]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 初めて開いたとき（前回の位置が無いとき）は、登録したスポットが全部入る位置から始める。
@@ -143,6 +189,17 @@ export default function MapView({ active }: { active: boolean }) {
     engine.current?.fitTo(spots.map((s) => [s.lng, s.lat] as LngLat), wideRef.current)
   }, [ready, spots])
 
+  // 地方・都道府県を選んだら、そのスポットが入る位置へ地図を動かす（選んだのに、地図には何も見えないことがないように）
+  const area = `${filters.region}|${filters.pref}`
+  const lastArea = useRef(area)
+  useEffect(() => {
+    if (!ready || lastArea.current === area) return
+    lastArea.current = area
+    if (area === '|' || !shown.length) return
+    touched.current = true
+    engine.current?.fitTo(shown.map((s) => [s.lng, s.lat] as LngLat), wideRef.current)
+  }, [ready, area, shown])
+
   // 地図を開いたら、現在地から始める。位置情報が使えないときは、前回見ていた位置のまま。
   // スポットを選んでいる・登録の途中・もう地図を動かした、のどれかなら動かさない
   const goToMe = async () => {
@@ -152,13 +209,16 @@ export default function MapView({ active }: { active: boolean }) {
     e.flyTo([p.lng, p.lat], ME_ZOOM)
   }
   const addingRef = useRef(false)
-  addingRef.current = !!adding
+  addingRef.current = !!adding || placing
+  const placingRef = useRef(false)
+  placingRef.current = placing
   useEffect(() => {
     if (!ready) return
     const el = box.current
-    const onTouch = () => { touched.current = true }
+    const onTouch = () => { touched.current = true; movedByHand.current = true }
     el?.addEventListener('pointerdown', onTouch, true)
-    if (!getSelected()) void goToMe()
+    el?.addEventListener('wheel', onTouch, { capture: true, passive: true })
+    if (!getSelected() && !touched.current) void goToMe()
     // 長く離れてから戻ったときも、開き直したのと同じに扱う
     let hiddenAt = 0
     const onVisible = () => {
@@ -166,7 +226,7 @@ export default function MapView({ active }: { active: boolean }) {
       if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS) { touched.current = false; void goToMe() }
     }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { el?.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('visibilitychange', onVisible) }
+    return () => { el?.removeEventListener('pointerdown', onTouch, true); el?.removeEventListener('wheel', onTouch, true); document.removeEventListener('visibilitychange', onVisible) }
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 検索窓に入った。言葉が空のあいだは、付近のスポットを近い順に出す。
@@ -181,7 +241,18 @@ export default function MapView({ active }: { active: boolean }) {
     setSuggesting(true)
   }
 
-  // 件数のボタン: いまの条件に合うスポットが全部見える位置へ動かす
+  // ＋ボタン: 中央のピンで場所を決める。検索窓に言葉があれば、名前として入れておく
+  const startPlacing = () => leave(() => { setSuggesting(false); select(null); setAdding(null); setPlacing(true) })
+  const placeHere = () => {
+    const e = engine.current
+    if (!e) return
+    const [lng, lat] = e.getView().center
+    setPlacing(false)
+    setAdding({ lat, lng, name: getFilters().q.trim() || undefined })
+    if (!wide) e.flyTo([lng, lat], e.getView().zoom, lift(0.3))
+  }
+
+  // 「すべて表示」: いまの条件に合うスポットが全部見える位置へ動かす
   const goToResults = () => {
     if (!ready || !shown.length) return
     engine.current?.fitTo(shown.map((s) => [s.lng, s.lat] as LngLat), wide)
@@ -198,6 +269,7 @@ export default function MapView({ active }: { active: boolean }) {
   // 候補からGoogleマップの場所を選んだ。地図をそこへ動かして、登録の画面を出す
   const onPickPlace = (hit: AddTarget) => {
     setSuggesting(false)
+    setPlacing(false)
     const e = engine.current
     e?.flyTo([hit.lng, hit.lat], Math.max(e.getView().zoom, 16), lift(0.3))
     setAdding(hit)
@@ -215,7 +287,7 @@ export default function MapView({ active }: { active: boolean }) {
       origin={origin}
       getBias={searchBias}
       inline={inline}
-      onOpenSpot={(id) => { setSuggesting(false); showOnMap(id) }}
+      onOpenSpot={(id) => { setSuggesting(false); setPlacing(false); showOnMap(id) }}
       onPickPlace={onPickPlace}
     />
   )
@@ -229,13 +301,33 @@ export default function MapView({ active }: { active: boolean }) {
       {wide && active && (
         <aside className="relative z-10 shrink-0 w-[400px] h-full flex flex-col bg-ink border-r border-ink-line">
           <div className="shrink-0 px-3 pt-3 pb-2">
-            <FilterBar showSort placeholder="スポットを検索・場所を探して登録" onSearchFocus={openSuggest} />
-            <p className="text-xs text-ink-muted mt-2 px-1 flex items-center justify-between gap-3">
-              <span aria-live="polite">{shown.length.toLocaleString()}件</span>
-              <span>{hasMouse ? '「/」で検索 ・ 地図を右クリックで登録' : '地図を長押しで登録'}</span>
-            </p>
+            <FilterBar placeholder="スポットを検索・場所を探して登録" onSearchFocus={openSuggest} />
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div role="group" aria-label="一覧に出す範囲" className="rounded-full bg-ink-card p-0.5 flex text-sm">
+                {([[false, 'すべて', shown.length], [true, '地図の範囲', inView.length]] as const).map(([v, label, n]) => (
+                  <button key={label} onClick={() => setAreaOnly(v)} aria-pressed={areaOnly === v} className={`px-3 h-8 rounded-full ${areaOnly === v ? 'bg-ink-soft shadow-sm font-medium' : 'text-ink-muted hover:text-ink-text'}`}>
+                    {label} <span className="tabular-nums">{n.toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+              {areaOnly ? <span className="pr-2 text-xs text-ink-muted">中心から近い順</span> : <SortChip />}
+            </div>
           </div>
-          <SpotList list={shown} onPick={showOnMap} selectedId={selectedId} resetKey={filters} header={suggest(true)} />
+          <SpotList
+            list={areaOnly ? inView : shown}
+            from={areaOnly ? view?.center : undefined}
+            onPick={(id) => { if (areaOnly) select(id); else showOnMap(id) }}
+            selectedId={selectedId}
+            resetKey={areaOnly ? 'area' : filters}
+            remember="side"
+            header={suggest(true)}
+            empty={areaOnly && shown.length > 0 ? (
+              <div className="text-center py-14 px-6">
+                <p className="text-ink-muted text-sm">地図の範囲にはありません。</p>
+                <button onClick={goToResults} className="mt-4 h-11 px-5 rounded-full border border-ink-line text-sm font-medium text-accent-blue">{shown.length.toLocaleString()}件が見える位置へ動かす</button>
+              </div>
+            ) : undefined}
+          />
           {selected && !adding && <SpotPanel spot={selected} onClose={() => select(null)} />}
           {addSheet(true)}
         </aside>
@@ -265,19 +357,32 @@ export default function MapView({ active }: { active: boolean }) {
             <div className="absolute top-0 left-0 right-0 z-10 px-3 pointer-events-none" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}>
               <div className="mx-auto max-w-lg pointer-events-auto">
                 <FilterBar placeholder="スポットを検索・場所を探して登録" onSearchFocus={openSuggest}>
-                  {suggesting && !selected && !adding && suggest(false)}
+                  {suggesting && !selected && !adding && !areaOpen && suggest(false)}
                 </FilterBar>
               </div>
             </div>
           )}
-          {(wide || !selected) && (
+          {!placing && (wide || (!selected && !areaOpen)) && (
             <>
+              {/* スマホ: 見えている範囲の一覧を開く。パソコンでは一覧が横にあるので、全体を見渡すボタンにする */}
+              {shown.length === 0 ? (
+                <button onClick={resetFilters} className="absolute left-3 bottom-9 z-10 h-12 px-4 rounded-full bg-ink-text text-ink shadow-lg text-sm font-medium">合うスポットがありません ・ 解除</button>
+              ) : wide ? (
+                <button onClick={goToResults} className="absolute left-3 bottom-9 z-10 h-10 px-4 rounded-full bg-ink-soft border border-ink-line shadow-md text-sm font-medium hover:bg-ink-card">{`${shown.length.toLocaleString()}件すべてを表示`}</button>
+              ) : (
+                <button onClick={() => { setSuggesting(false); if (inView.length) setAreaOpen(true); else goToResults() }} className="absolute left-3 bottom-9 z-10 h-12 pl-3.5 pr-4 rounded-full bg-ink-soft border border-ink-line shadow-lg text-sm font-medium flex items-center gap-2">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="text-spot" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></svg>
+                  {/* 範囲に無いときは、ある場所まで連れていく（0件の一覧を開かせない） */}
+                  {inView.length ? `この範囲 ${inView.length.toLocaleString()}件` : `この範囲になし ・ ${shown.length.toLocaleString()}件を表示`}
+                </button>
+              )}
               <button
-                onClick={goToResults}
-                className="absolute left-3 bottom-9 z-10 h-10 px-4 rounded-full bg-ink-soft border border-ink-line shadow-md text-sm font-medium hover:bg-ink-card"
-                aria-label={`表示中 ${shown.length}件。押すと全部が見える位置へ動かします`}
+                onClick={startPlacing}
+                aria-label="スポットを登録"
+                title={hasMouse ? 'スポットを登録（地図の右クリックでも登録できます）' : 'スポットを登録（地図の長押しでも登録できます）'}
+                className="absolute right-3 bottom-[6.25rem] z-10 w-12 h-12 rounded-full bg-accent-blue text-white shadow-lg grid place-items-center hover:opacity-90"
               >
-                {wide && shown.length ? `${shown.length.toLocaleString()}件すべてを表示` : `${shown.length.toLocaleString()}件`}
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
               </button>
               <button
                 onClick={() => void onLocate()}
@@ -292,6 +397,18 @@ export default function MapView({ active }: { active: boolean }) {
                 )}
               </button>
             </>
+          )}
+          {placing && <PlacingBar onCancel={() => setPlacing(false)} onPlace={placeHere} />}
+          {!wide && areaOpen && (
+            <AreaSheet
+              list={inView}
+              total={shown.length}
+              center={view?.center ?? null}
+              hidden={!!selected || !!adding || placing}
+              onPick={select}
+              onFitAll={goToResults}
+              onClose={() => { setAreaOpen(false); refreshView() }}
+            />
           )}
           {!wide && selected && <SpotDock spot={selected} onClose={() => select(null)} />}
           {!wide && addSheet(false)}

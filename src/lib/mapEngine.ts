@@ -1,5 +1,6 @@
 import Supercluster from 'supercluster'
 import { loadMapsLib, onAuthFailure } from './google'
+import { genrePath } from './genreIcons'
 import { isDark } from './theme'
 
 // 地図（Googleマップ）。スポットは数千件あるので、1件ずつ部品を置かずに、地図の上へ重ねた
@@ -8,13 +9,13 @@ import { isDark } from './theme'
 // 縮尺（zoom）の数値は、すべてGoogleマップの数え方。
 
 export type LngLat = [number, number]
-export interface Dot { id: string; lng: number; lat: number }
+export interface Dot { id: string; lng: number; lat: number; name: string; genre?: string }
 export interface Bounds { west: number; south: number; east: number; north: number }
 
 export interface MapEngine {
   setDots(dots: Dot[]): void
-  /** 選んだスポットにピンを立てる。null で外す */
-  select(c: LngLat | null): void
+  /** 選んだスポットにピンを立てる（name は、ピンの下に出す名前）。null で外す */
+  select(c: LngLat | null, name?: string): void
   setMe(c: LngLat | null): void
   /** offsetY: 目的地を画面中央から縦にずらす量(px)。負の値で上へ（下のシートに隠れないようにする） */
   flyTo(c: LngLat, zoom?: number, offsetY?: number): void
@@ -42,14 +43,22 @@ export interface MapOptions {
   onError(): void
 }
 
-const BLUE = '#0a68cd'
-const PIN = 'M17 41C17 41 31 27.5 31 16A14 14 0 1 0 3 16C3 27.5 17 41 17 41Z'
+// 点の色。現在地の青い丸・Googleの店の印（橙・青・緑・灰）と見分けがつくよう、アプリのアイコンのハートの色にする
+const SPOT = '#d62854'
+const SPOT_HALO = 'rgba(214,40,84,.2)'
+// 選んだスポットのピン。アイコンと同じ、先のとがったハート（先端は 20,48）
+const PIN = 'M20 48C17 40 3 27 3 14.5A9.6 9.6 0 0 1 20 8.4A9.6 9.6 0 0 1 37 14.5C37 27 23 40 20 48Z'
 const FONT = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif'
 // まとめ表示の設定は、512px のタイルを基準にした数え方（Googleの縮尺より1つ小さい）
 const CLUSTER_MAX_ZOOM = 11
 const WORLD: [number, number, number, number] = [-180, -85, 180, 85]
 
 interface Item { lng: number; lat: number; count: number; clusterId?: number; id?: string }
+// この縮尺から、点の中にジャンルの絵を入れる・点の横に名前を出す
+const GLYPH_ZOOM = 13
+const LABEL_ZOOM = 14
+// 名前は長いと地図を隠すので、かっこ書きを除いて短く切る
+const shortName = (s: string) => { const t = s.replace(/[（(【〔[].*?[）)】〕\]]/g, '').trim() || s.trim(); return [...t].length > 13 ? `${[...t].slice(0, 12).join('')}…` : t }
 
 const toLatLng = (c: LngLat): google.maps.LatLngLiteral => ({ lng: c[0], lat: c[1] })
 const clusterRadius = (n: number) => (n < 10 ? 15 : n < 100 ? 18 : n < 500 ? 22 : 26)
@@ -62,7 +71,7 @@ const lerp = (z: number, stops: [number, number][]) => {
   return stops[stops.length - 1][1]
 }
 // 点の大きさ。寄るほど大きくする
-const dotRadius = (zoom: number) => lerp(zoom, [[5, 4.5], [9, 6], [13, 7.5], [17, 9]])
+const dotRadius = (zoom: number) => lerp(zoom, [[5, 4.5], [9, 6], [12.9, 7.5], [13, 10], [15, 12.5], [17, 14]])
 
 export async function createMap(o: MapOptions): Promise<MapEngine> {
   const { Map } = await loadMapsLib()
@@ -76,7 +85,7 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     gestureHandling: 'greedy', // 1本指で地図を動かせるようにする
     clickableIcons: false,
     keyboardShortcuts: false,
-    // 地図の色（明るい・暗い）は作るときにしか決められない。設定を変えたあとは、開き直すと反映される
+    // 地図の色（明るい・暗い）は作るときにしか決められない。設定が変わったら、MapView が同じ位置で作り直す
     colorScheme: isDark() ? 'DARK' : 'LIGHT',
   })
 
@@ -89,7 +98,11 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   let index = new Supercluster<{ id: string }>({ radius: 48, maxZoom: CLUSTER_MAX_ZOOM })
   index.load([])
   const cache = new globalThis.Map<number, Item[]>()
+  let dotOf = new globalThis.Map<string, Dot>()
+  const glyphs = new globalThis.Map<string, Path2D>()
+  const widths = new globalThis.Map<string, number>()
   let pin: LngLat | null = null
+  let pinName = ''
   let me: LngLat | null = null
 
   const itemsAt = (zoom: number): Item[] => {
@@ -138,16 +151,66 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     const items = itemsAt(zoom)
     const r = dotRadius(zoom)
 
-    // 点（1件）
-    g.lineWidth = 1.5
+    // 点（1件）。選んでいるスポットは、下でピンとして描く
+    const dark = isDark()
+    const glyph = zoom >= GLYPH_ZOOM
+    const singles: { x: number; y: number; d: Dot }[] = []
+    g.lineWidth = glyph ? 2 : 1.5
     g.strokeStyle = '#ffffff'
-    g.fillStyle = BLUE
     for (const it of items) {
       if (it.count > 1) continue
       const p = at(it.lng, it.lat)
-      if (!p) continue
+      const d = dotOf.get(it.id!)
+      if (!p || !d || (pin && it.lng === pin[0] && it.lat === pin[1])) continue
+      g.fillStyle = SPOT
       g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fill(); g.stroke()
+      singles.push({ x: p[0], y: p[1], d })
+      if (!glyph) continue
+      const key = d.genre ?? ''
+      let path = glyphs.get(key)
+      if (!path) { path = new Path2D(genrePath(d.genre)); glyphs.set(key, path) }
+      const k = (r * 1.25) / 24
+      g.save()
+      g.translate(p[0] - 12 * k, p[1] - 12 * k)
+      g.scale(k, k)
+      g.lineWidth = 2.4; g.lineCap = 'round'; g.lineJoin = 'round'
+      g.stroke(path)
+      g.restore()
     }
+    // 名前。ほかの点や名前と重なるものは出さない（さらに寄ると出る）
+    const label = (text: string, x: number, y: number, align: CanvasTextAlign) => {
+      g.textAlign = align
+      g.textBaseline = 'middle'
+      g.lineJoin = 'round'
+      g.lineWidth = 4
+      g.strokeStyle = dark ? 'rgba(20,20,24,.92)' : 'rgba(255,255,255,.95)'
+      g.strokeText(text, x, y)
+      g.fillStyle = dark ? '#ffb3c5' : '#9c1239'
+      g.fillText(text, x, y)
+    }
+    if (zoom >= LABEL_ZOOM) {
+      g.font = `600 12px ${FONT}`
+      const taken = singles.map((s) => [s.x - r, s.y - r, s.x + r, s.y + r])
+      if (pin) { const p = at(pin[0], pin[1]); if (p) taken.push([p[0] - 60, p[1] - 48, p[0] + 60, p[1] + 20]) }
+      const free = (b: number[], own: number) => taken.every((o, i) => i === own || b[2] < o[0] || b[0] > o[2] || b[3] < o[1] || b[1] > o[3])
+      singles.forEach((s, i) => {
+        const text = shortName(s.d.name)
+        let tw = widths.get(text)
+        if (tw == null) { tw = g.measureText(text).width; widths.set(text, tw) }
+        // 右 → 左 → 下 の順に、空いているところへ置く
+        const spots: [number, number, CanvasTextAlign, number[]][] = [
+          [s.x + r + 4, s.y, 'left', [s.x + r + 2, s.y - 8, s.x + r + 6 + tw, s.y + 8]],
+          [s.x - r - 4, s.y, 'right', [s.x - r - 6 - tw, s.y - 8, s.x - r - 2, s.y + 8]],
+          [s.x, s.y + r + 10, 'center', [s.x - tw / 2 - 2, s.y + r + 2, s.x + tw / 2 + 2, s.y + r + 18]],
+        ]
+        const ok = spots.find((c) => free(c[3], i))
+        if (!ok) return
+        taken.push(ok[3])
+        label(text, ok[0], ok[1], ok[2])
+      })
+    }
+    g.lineWidth = 1.5
+    g.strokeStyle = '#ffffff'
     // 件数入りの丸
     g.textAlign = 'center'
     g.textBaseline = 'middle'
@@ -156,8 +219,8 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       const p = at(it.lng, it.lat)
       if (!p) continue
       const cr = clusterRadius(it.count)
-      g.beginPath(); g.arc(p[0], p[1], cr + 3, 0, Math.PI * 2); g.fillStyle = 'rgba(10,104,205,.22)'; g.fill()
-      g.beginPath(); g.arc(p[0], p[1], cr, 0, Math.PI * 2); g.fillStyle = BLUE; g.fill(); g.stroke()
+      g.beginPath(); g.arc(p[0], p[1], cr + 3, 0, Math.PI * 2); g.fillStyle = SPOT_HALO; g.fill()
+      g.beginPath(); g.arc(p[0], p[1], cr, 0, Math.PI * 2); g.fillStyle = SPOT; g.fill(); g.stroke()
       g.fillStyle = '#ffffff'
       g.font = `600 ${it.count < 1000 ? 13 : 12}px ${FONT}`
       g.fillText(String(it.count), p[0], p[1] + 0.5)
@@ -176,14 +239,15 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       const p = at(pin[0], pin[1])
       if (p) {
         g.save()
-        g.translate(p[0] - 17, p[1] - 41)
+        g.translate(p[0] - 20, p[1] - 48)
         g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 4; g.shadowOffsetY = 2
         const path = new Path2D(PIN)
-        g.fillStyle = '#e5484d'; g.fill(path)
+        g.fillStyle = SPOT; g.fill(path)
         g.shadowColor = 'transparent'
         g.lineWidth = 2.5; g.stroke(path)
-        g.beginPath(); g.arc(17, 16, 5, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill()
+        g.beginPath(); g.arc(20, 18, 5.5, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill()
         g.restore()
+        if (pinName) { g.font = `700 13px ${FONT}`; label(shortName(pinName), p[0], p[1] + 12, 'center') }
       }
     }
   }
@@ -197,18 +261,19 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   let frame = 0
   const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw() }) }
 
-  /** 押した位置にあるもの。まとめの丸は丸の中、点は指で当てやすいよう周囲18pxまで */
+  /** 押した位置にあるもの。まとめの丸は丸の中、点は指で当てやすいよう、見た目より少し広く取る */
   const hit = (at: google.maps.LatLng): Item | null => {
     const proj = overlay.getProjection()
     if (!proj) return null
     const t = proj.fromLatLngToContainerPixel(at)
     if (!t) return null
     let best: { it: Item; d: number } | null = null
+    const near = Math.max(18, dotRadius(map.getZoom() ?? o.zoom) + 6)
     for (const it of itemsAt(map.getZoom() ?? o.zoom)) {
       const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(it.lat, it.lng))
       if (!p) continue
       const d = Math.hypot(p.x - t.x, p.y - t.y)
-      if (d <= (it.count > 1 ? clusterRadius(it.count) + 4 : 18) && (!best || d < best.d)) best = { it, d }
+      if (d <= (it.count > 1 ? clusterRadius(it.count) + 4 : near) && (!best || d < best.d)) best = { it, d }
     }
     return best?.it ?? null
   }
@@ -273,11 +338,12 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   return {
     setDots: (dots) => {
       index = new Supercluster<{ id: string }>({ radius: 48, maxZoom: CLUSTER_MAX_ZOOM })
+      dotOf = new globalThis.Map(dots.map((d) => [d.id, d]))
       index.load(dots.map((d) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [d.lng, d.lat] }, properties: { id: d.id } })))
       cache.clear()
       draw()
     },
-    select: (c) => { pin = c; draw() },
+    select: (c, name = '') => { pin = c; pinName = name; draw() },
     setMe: (c) => { me = c; draw() },
     flyTo: (c, zoom, offsetY = 0) => {
       const cur = map.getZoom() ?? o.zoom
