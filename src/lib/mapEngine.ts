@@ -14,7 +14,7 @@ export interface Bounds { west: number; south: number; east: number; north: numb
 
 export interface MapEngine {
   setDots(dots: Dot[]): void
-  /** 選んだスポットにピンを立てる（name は、ピンの下に出す名前。genre は、中に入れる絵）。null で外す */
+  /** 選んだスポットにピンを立てる（name は、ピンの上の吹き出しに出す名前。genre は、中に入れる絵）。null で外す */
   select(c: LngLat | null, name?: string, genre?: string): void
   setMe(c: LngLat | null): void
   /** offsetY: 目的地を画面中央から縦にずらす量(px)。負の値で上へ（下のシートに隠れないようにする） */
@@ -54,7 +54,7 @@ const CLUSTER_MAX_ZOOM = 11
 const WORLD: [number, number, number, number] = [-180, -85, 180, 85]
 
 interface Item { lng: number; lat: number; count: number; clusterId?: number; id?: string }
-// この縮尺から、点を画びょうのピンに変える・ピンの横に名前を出す
+// この縮尺から、点を画びょうのピンに変える・ピンの上に名前の吹き出しを出す
 const PIN_ZOOM = 12
 const LABEL_ZOOM = 14
 // 名前は長いと地図を隠すので、かっこ書きを除いて短く切る
@@ -116,6 +116,8 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   let pinName = ''
   let pinGenre: string | undefined
   let me: LngLat | null = null
+  // 描いた名前の場所（スポットの位置からのずれ）。名前を押しても、そのスポットを開けるようにする
+  let named: { it: Item; x0: number; y0: number; x1: number; y1: number }[] = []
 
   const itemsAt = (zoom: number): Item[] => {
     const z = Math.max(0, Math.min(CLUSTER_MAX_ZOOM + 1, Math.floor(zoom) - 1))
@@ -170,6 +172,32 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     g.drawImage(c, x - 20 * k - SPRITE_PAD, y - 48 * k - SPRITE_PAD, c.width / ratio, c.height / ratio)
   }
 
+  // 名前の吹き出し。(x, tip) が尻尾の先。動かしている間も毎回描くので、重いぼかしの影は使わない
+  const BUBBLE = { h: 24, pad: 9, r: 8 }
+  const tailX = (x: number, x0: number, w: number) => Math.max(x0 + BUBBLE.r + 5, Math.min(x0 + w - BUBBLE.r - 5, x))
+  const drawBubble = (g: CanvasRenderingContext2D, b: { x: number; tip: number; x0: number; y0: number; w: number; h: number; text: string }, dark: boolean, edge = 1.5) => {
+    const { x, tip, x0, y0, w, h, text } = b
+    const r = BUBBLE.r, base = y0 + h, cx = tailX(x, x0, w)
+    // 角の丸い四角と、下向きの尻尾を、ひと続きの線で描く
+    const shape = new Path2D()
+    shape.moveTo(x0 + r, y0)
+    shape.lineTo(x0 + w - r, y0); shape.arcTo(x0 + w, y0, x0 + w, y0 + r, r)
+    shape.lineTo(x0 + w, base - r); shape.arcTo(x0 + w, base, x0 + w - r, base, r)
+    shape.lineTo(cx + 5, base); shape.lineTo(x, tip); shape.lineTo(cx - 5, base)
+    shape.lineTo(x0 + r, base); shape.arcTo(x0, base, x0, base - r, r)
+    shape.lineTo(x0, y0 + r); shape.arcTo(x0, y0, x0 + r, y0, r); shape.closePath()
+    g.lineJoin = 'round'
+    g.save()
+    g.translate(0, 1)
+    g.strokeStyle = 'rgba(0,0,0,.14)'; g.lineWidth = edge + 3; g.stroke(shape)
+    g.restore()
+    g.fillStyle = dark ? '#2a1a20' : '#ffffff'; g.fill(shape)
+    g.strokeStyle = SPOT; g.lineWidth = edge; g.stroke(shape)
+    g.fillStyle = dark ? '#ffb3c5' : '#a01038'
+    g.textAlign = 'center'; g.textBaseline = 'middle'
+    g.fillText(text, x0 + w / 2, y0 + h / 2 + 0.5)
+  }
+
   const canvas = document.createElement('canvas')
   canvas.style.cssText = 'position:absolute;pointer-events:none'
   const overlay = new google.maps.OverlayView()
@@ -207,13 +235,16 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     const dark = isDark()
     const pins = zoom >= PIN_ZOOM
     const k = pinScale(zoom)
-    const singles: { x: number; y: number; d: Dot }[] = []
+    const singles: { x: number; y: number; d: Dot; it: Item }[] = []
+    let picked: Item | null = null
+    named = []
     for (const it of items) {
       if (it.count > 1) continue
       const p = at(it.lng, it.lat)
       const d = dotOf.get(it.id!)
-      if (!p || !d || (pin && it.lng === pin[0] && it.lat === pin[1])) continue
-      singles.push({ x: p[0], y: p[1], d })
+      if (!p || !d) continue
+      if (pin && it.lng === pin[0] && it.lat === pin[1]) { picked = it; continue }
+      singles.push({ x: p[0], y: p[1], d, it })
     }
     // 重なったときは、手前（南）のピンを上にする
     singles.sort((s, t) => s.y - t.y)
@@ -224,40 +255,87 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       if (pins) drawPin(g, s.x, s.y, s.d.genre, k, ratio)
       else { g.beginPath(); g.arc(s.x, s.y, r, 0, Math.PI * 2); g.fill(); g.stroke() }
     }
-    // 名前。ほかの点や名前と重なるものは出さない（さらに寄ると出る）
-    const label = (text: string, x: number, y: number, align: CanvasTextAlign) => {
-      g.textAlign = align
+    // 選んだスポットのピンと吹き出しの場所。まわりの名前が重ならないよう、先に決める
+    const pickedAt = pin && at(pin[0], pin[1])
+    const pickedK = Math.round(Math.max(k, 0.8) * PICKED * 20) / 20
+    const pickedFont = `700 14px ${FONT}`
+    let pickedBubble: Parameters<typeof drawBubble>[1] | null = null
+    if (pickedAt && pinName) {
+      g.font = pickedFont
+      const text = shortName(pinName), w = g.measureText(text).width + 22, h = 28
+      const tip = pickedAt[1] - (48 - HEAD.y + 15.5) * pickedK + 1
+      pickedBubble = { x: pickedAt[0], tip, x0: pickedAt[0] - w / 2, y0: tip - 7 - h, w, h, text }
+    }
+
+    // 名前。まずピンの上に吹き出しを置き、入らないものは、空いていればピンの横か下に文字だけで出す。
+    // どこにも入らないものは出さない（さらに寄ると出る）
+    if (zoom >= LABEL_ZOOM) {
+      g.font = `700 12.5px ${FONT}`
+      const headR = 15.5 * k, headY = (48 - HEAD.y) * k, tall = 48 * k
+      const over = (b: number[], c: number[]) => b[2] >= c[0] && b[0] <= c[2] && b[3] >= c[1] && b[1] <= c[3]
+      const taken: number[][] = []
+      if (pickedAt) taken.push([pickedAt[0] - 16 * pickedK, pickedAt[1] - 48 * pickedK, pickedAt[0] + 16 * pickedK, pickedAt[1]])
+      if (pickedBubble) taken.push([pickedBubble.x0 - 2, pickedBubble.y0 - 2, pickedBubble.x0 + pickedBubble.w + 2, pickedBubble.y0 + pickedBubble.h + 2])
+      const names = singles.map((s) => {
+        const text = shortName(s.d.name)
+        let tw = widths.get(text)
+        if (tw == null) { tw = g.measureText(text).width; widths.set(text, tw) }
+        return { s, text, tw }
+      })
+      // ほかのピンの頭（丸）に、吹き出しの四角や尻尾がかかるか
+      const onHead = (own: number, x0: number, y0: number, x1: number, y1: number) => singles.some((s, n) => n !== own
+        && Math.hypot(Math.max(x0, Math.min(x1, s.x)) - s.x, Math.max(y0, Math.min(y1, s.y - headY)) - (s.y - headY)) < headR + 1)
+      // まわりが空いているものから置くと、混んだ所でも出せる名前が増える
+      const crowd = singles.map((a) => singles.filter((b) => Math.abs(a.x - b.x) < 90 && Math.abs(a.y - b.y) < 45).length)
+      const order = singles.map((_, n) => n).sort((m, n) => crowd[m] - crowd[n] || m - n)
+      const bubbles: Parameters<typeof drawBubble>[1][] = []
+      const rest = new Set<number>()
+      for (const i of order) {
+        const { s, text, tw } = names[i]
+        const w = tw + BUBBLE.pad * 2, h = BUBBLE.h, tip = s.y - headY - headR + 1, lean = w / 2 - 14
+        let done = false
+        search: for (const len of [6, 16]) for (const shift of [0, lean / 2, -lean / 2, lean, -lean]) {
+          const x0 = s.x + shift - w / 2, y0 = tip - len - h
+          const b = [x0 - 2, y0 - 2, x0 + w + 2, y0 + h + 2]
+          if (taken.some((c) => over(b, c)) || onHead(i, x0, y0, x0 + w, y0 + h)) continue
+          // 尻尾が別のピンの上を通ると、どのピンの名前か分からなくなる
+          const cx = tailX(s.x, x0, w)
+          if (onHead(i, Math.min(cx, s.x) - 2, y0 + h, Math.max(cx, s.x) + 2, tip - 2)) continue
+          taken.push(b)
+          bubbles.push({ x: s.x, tip, x0, y0, w, h, text })
+          named.push({ it: s.it, x0: x0 - s.x, y0: y0 - s.y, x1: x0 + w - s.x, y1: y0 + h - s.y })
+          done = true
+          break search
+        }
+        if (!done) rest.add(i)
+      }
+      // 針の横は空いているので、文字を置けるようにする
+      for (const s of singles) taken.push([s.x - headR, s.y - tall + 4, s.x + headR, s.y - tall * 0.36])
       g.textBaseline = 'middle'
       g.lineJoin = 'round'
       g.lineWidth = 4
       g.strokeStyle = dark ? 'rgba(20,20,24,.92)' : 'rgba(255,255,255,.95)'
-      g.strokeText(text, x, y)
       g.fillStyle = dark ? '#ffb3c5' : '#9c1239'
-      g.fillText(text, x, y)
-    }
-    if (zoom >= LABEL_ZOOM) {
-      g.font = `700 13px ${FONT}`
-      const half = 15.5 * k, tall = 48 * k
-      // 針の横は空いているので、名前を置けるようにする
-      const taken = singles.map((s) => [s.x - half, s.y - tall + 4, s.x + half, s.y - tall * 0.36])
-      if (pin) { const p = at(pin[0], pin[1]); if (p) taken.push([p[0] - 60, p[1] - 48 * k * PICKED, p[0] + 60, p[1] + 20]) }
-      const free = (b: number[], own: number) => taken.every((o, i) => i === own || b[2] < o[0] || b[0] > o[2] || b[3] < o[1] || b[1] > o[3])
-      singles.forEach((s, i) => {
-        const text = shortName(s.d.name)
-        let tw = widths.get(text)
-        if (tw == null) { tw = g.measureText(text).width; widths.set(text, tw) }
+      for (const i of order) {
+        if (!rest.has(i)) continue
+        const { s, text, tw } = names[i]
         // 右 → 左 → 下 の順に、空いているところへ置く。右と左は、画びょうの頭の高さにそろえる
-        const cy = s.y - (48 - HEAD.y) * k
+        const cy = s.y - headY
         const spots: [number, number, CanvasTextAlign, number[]][] = [
-          [s.x + half + 5, cy, 'left', [s.x + half + 2, cy - 9, s.x + half + 7 + tw, cy + 9]],
-          [s.x - half - 5, cy, 'right', [s.x - half - 7 - tw, cy - 9, s.x - half - 2, cy + 9]],
+          [s.x + headR + 5, cy, 'left', [s.x + headR + 2, cy - 9, s.x + headR + 7 + tw, cy + 9]],
+          [s.x - headR - 5, cy, 'right', [s.x - headR - 7 - tw, cy - 9, s.x - headR - 2, cy + 9]],
           [s.x, s.y + 11, 'center', [s.x - tw / 2 - 2, s.y + 2, s.x + tw / 2 + 2, s.y + 20]],
         ]
-        const ok = spots.find((c) => free(c[3], i))
-        if (!ok) return
-        taken.push(ok[3])
-        label(text, ok[0], ok[1], ok[2])
-      })
+        const ok = spots.find((c) => !taken.some((b) => over(c[3], b)))
+        if (!ok) continue
+        const b = ok[3]
+        taken.push(b)
+        named.push({ it: s.it, x0: b[0] - s.x, y0: b[1] - s.y, x1: b[2] - s.x, y1: b[3] - s.y })
+        g.textAlign = ok[2]
+        g.strokeText(text, ok[0], ok[1])
+        g.fillText(text, ok[0], ok[1])
+      }
+      for (const b of bubbles) drawBubble(g, b, dark)
     }
     g.lineWidth = 1.5
     g.strokeStyle = '#ffffff'
@@ -284,12 +362,14 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
         g.lineWidth = 3; g.stroke(); g.lineWidth = 1.5
       }
     }
-    // 選んだスポットのピン（先端がその場所を指す）
-    if (pin) {
-      const p = at(pin[0], pin[1])
-      if (p) {
-        drawPin(g, p[0], p[1], pinGenre, Math.round(Math.max(k, 0.8) * PICKED * 20) / 20, ratio)
-        if (pinName) { g.font = `700 14px ${FONT}`; label(shortName(pinName), p[0], p[1] + 12, 'center') }
+    // 選んだスポットのピン（先端がその場所を指す）と、その名前
+    if (pickedAt) {
+      drawPin(g, pickedAt[0], pickedAt[1], pinGenre, pickedK, ratio)
+      if (pickedBubble) {
+        g.font = pickedFont
+        drawBubble(g, pickedBubble, dark, 2.5)
+        const b = pickedBubble
+        if (picked) named.push({ it: picked, x0: b.x0 - pickedAt[0], y0: b.y0 - pickedAt[1], x1: b.x0 + b.w - pickedAt[0], y1: b.y0 + b.h - pickedAt[1] })
       }
     }
   }
@@ -303,12 +383,18 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   let frame = 0
   const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw() }) }
 
-  /** 押した位置にあるもの。まとめの丸は丸の中、点は指で当てやすいよう、見た目より少し広く取る */
+  /** 押した位置にあるもの。名前はその枠の中、まとめの丸は丸の中、点は指で当てやすいよう、見た目より少し広く取る */
   const hit = (at: google.maps.LatLng): Item | null => {
     const proj = overlay.getProjection()
     if (!proj) return null
     const t = proj.fromLatLngToContainerPixel(at)
     if (!t) return null
+    // 名前は、ほかのピンの頭には重ねていないので、先に見る（あとから描いたものが手前）
+    for (let i = named.length - 1; i >= 0; i--) {
+      const n = named[i]
+      const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(n.it.lat, n.it.lng))
+      if (p && t.x >= p.x + n.x0 && t.x <= p.x + n.x1 && t.y >= p.y + n.y0 && t.y <= p.y + n.y1) return n.it
+    }
     let best: { it: Item; d: number } | null = null
     const zoom = map.getZoom() ?? o.zoom
     const pins = zoom >= PIN_ZOOM, k = pinScale(zoom)
