@@ -6,6 +6,7 @@ import './lib/supabase'
 import App from './App'
 import { initAppUpdate } from './lib/appUpdate'
 import { initTheme } from './lib/theme'
+import { ErrorBoundary } from './components/Trouble'
 
 initTheme()
 
@@ -15,6 +16,6 @@ initAppUpdate()
 // StrictMode は外す: 開発時の二重マウントで MapLibre の地図が二重に作られて不安定になるため。
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <App />
+    <ErrorBoundary><App /></ErrorBoundary>
   </HashRouter>,
 )

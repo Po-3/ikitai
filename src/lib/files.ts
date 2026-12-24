@@ -44,7 +44,9 @@ export async function restoreBackup(source: string): Promise<number> {
   try { b = JSON.parse(source) as Backup } catch { throw new Error('バックアップのファイルとして読めませんでした') }
   if (b?.app !== 'ikitai' || !Array.isArray(b.spots)) throw new Error('このアプリのバックアップではないようです')
   const ok = b.spots.filter((s) => s && typeof s.id === 'string' && typeof s.name === 'string' && Number.isFinite(s.lat) && Number.isFinite(s.lng))
-  await replaceAll(ok)
+  // 中身の無いファイルで、いまの内容を全部消してしまわないようにする
+  if (!ok.length) throw new Error('このバックアップには、スポットが1件も入っていません。いまの内容は、そのまま残しています')
+  await replaceAll(ok.map((s) => ({ ...s, region: s.region || 'その他', memo: s.memo ?? '', origin: s.origin ?? 'app', seq: s.seq ?? 0 })))
   if (b.kmlStyles != null) await setSyncedMeta('kmlStyles', b.kmlStyles)
   if (b.docName) await setSyncedMeta('docName', b.docName)
   return ok.length

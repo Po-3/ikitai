@@ -70,6 +70,12 @@ export function parseKml(source: string): KmlFile {
     }
   }
   walk(root, 'その他')
+  // 中身の無いファイルを読み込むと、いまのスポットが全部「マイマップから無くなった」ことになるので、ここで止める
+  if (!places.length) {
+    throw new Error(doc.getElementsByTagName('NetworkLink').length || doc.getElementsByTagNameNS(NS, 'NetworkLink').length
+      ? 'このKMLには、地図へのリンクだけが入っています。マイマップで書き出すとき「ネットワークリンク KML で…」のチェックを外してください'
+      : 'このKMLには、スポット（ピン）が1件も入っていません')
+  }
 
   const ser = new XMLSerializer()
   const styles = Array.from(root.children)
@@ -93,8 +99,13 @@ export function spotFromPlace(p: KmlPlace, id: string, seq: number): Spot {
 
 // ---------- 書き出し ----------
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const cdata = (s: string) => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`
+// XMLに書けない文字（目に見えない制御文字など。PDFやほかのアプリから貼り付けたメモに混ざることがある）。
+// 1文字でも残ると、ファイル全体がマイマップで読めなくなるので、書き出すときに除く（改行とタブは残す）
+// 絵文字などの2つ組の文字はそのまま残し、片割れだけになったものは除く
+// eslint-disable-next-line no-control-regex
+const clean = (s: string) => s.replace(/[\ud800-\udbff][\udc00-\udfff]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/g, (c) => (c.length === 2 ? c : ''))
+const esc = (s: string) => clean(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const cdata = (s: string) => `<![CDATA[${clean(s).replace(/]]>/g, ']]]]><![CDATA[>')}]]>`
 
 // アプリで登録したスポットのピン（マイマップでいちばん多く使っている青いピン）
 const BLUE = '#icon-1899-0288D1'

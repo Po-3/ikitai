@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import DiscardDialog from './components/DiscardDialog'
+import Trouble from './components/Trouble'
 import ImportFlow, { ImportDialogs } from './components/ImportFlow'
 import LoginForm from './components/LoginForm'
 import { SpotModal } from './components/SpotSheet'
@@ -10,7 +11,7 @@ import SyncToast from './components/SyncToast'
 import ToastHost from './components/ToastHost'
 import UpdateBanner from './components/UpdateBanner'
 import { isPrefLookupOn, runPrefLookup } from './lib/pref'
-import { loadSpots, locateIfAllowed, useLoaded, useSpots } from './lib/store'
+import { loadSpots, locateIfAllowed, useLoaded, useLoadFailed, useSpots } from './lib/store'
 import { hasSupabase } from './lib/supabase'
 import { initSync, useSync } from './lib/sync'
 import { select, useSelected } from './lib/ui'
@@ -111,6 +112,7 @@ function Welcome({ onDone }: { onDone: () => void }) {
 
 export default function App() {
   const loaded = useLoaded()
+  const loadFailed = useLoadFailed()
   const spots = useSpots()
   const selectedId = useSelected()
   const { pathname } = useLocation()
@@ -129,6 +131,13 @@ export default function App() {
   // 消したスポットを選んだままにしない
   useEffect(() => { if (selectedId && loaded && !selected) select(null) }, [selectedId, selected, loaded])
 
+  if (loadFailed) {
+    return (
+      <Trouble title="スポットを読み込めませんでした">
+        端末の空き容量が足りないか、ブラウザの設定（プライベートブラウズなど）で保存が止められている可能性があります。登録したスポットを消すことはしていません。
+      </Trouble>
+    )
+  }
   if (!loaded) return <div className="h-full grid place-items-center text-ink-muted"><Spinner className="w-7 h-7" /></div>
 
   const skip = () => { try { localStorage.setItem(STARTED_KEY, '1') } catch { /* 保存できなくても、この起動中は進める */ } setStarted(true) }

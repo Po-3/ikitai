@@ -35,7 +35,16 @@ export function initAppUpdate() {
     },
   })
 }
-export const applyUpdate = () => { void apply?.(true) }
+let switching = false
+/** 新しい版に切り替えて、画面を読み直す */
+export function applyUpdate() {
+  // 部品にも読み直す処理はあるが、ダウンロードが終わった直後に切り替えたときは働かない。こちらでも、切り替わったら読み直す
+  if (!switching && 'serviceWorker' in navigator) {
+    switching = true
+    navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true })
+  }
+  void apply?.(true)
+}
 export const useUpdateReady = () => useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f) } }, () => ready)
 
 /** 設定の「更新を確認」。実際にサーバーへ問い合わせ、結果を正直に返す */
@@ -45,6 +54,18 @@ export async function checkForUpdate(): Promise<'new' | 'latest' | 'offline'> {
     const reg = await navigator.serviceWorker?.getRegistration()
     if (!reg) return 'offline'
     await reg.update() // 通信できなければ例外になる
-    return reg.installing || reg.waiting ? 'new' : 'latest'
+    // 見つかった直後は、まだダウンロードの途中。終わる前に切り替えを頼んでも何も起きないので、終わるまで待つ
+    const next = reg.installing
+    if (next) {
+      await new Promise<void>((resolve) => {
+        const done = () => { if (next.state !== 'installing') resolve() }
+        next.addEventListener('statechange', done)
+        done()
+        window.setTimeout(resolve, 60_000)
+      })
+      // ダウンロードの途中で通信が切れた
+      if (!reg.waiting) return 'offline'
+    }
+    return reg.waiting ? 'new' : 'latest'
   } catch { return 'offline' }
 }

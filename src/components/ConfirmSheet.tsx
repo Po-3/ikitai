@@ -21,8 +21,8 @@ export default function ConfirmSheet({
     <div className="fixed inset-0 z-[60] bg-black/40 flex items-end lg:items-center" onClick={onCancel} role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
       <div
         ref={drag.sheetRef}
-        className="w-full bg-ink-soft rounded-t-3xl lg:rounded-3xl p-5 pb-8 lg:pb-5 safe-b mx-auto max-w-lg lg:max-w-md"
-        style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
+        className="w-full max-h-full overflow-y-auto bg-ink-soft rounded-t-3xl lg:rounded-3xl p-5 mx-auto max-w-lg lg:max-w-md"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.25rem)', transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="-mx-5 -mt-5 px-5 pt-4 pb-2 touch-none cursor-grab active:cursor-grabbing lg:hidden" {...drag.handleProps}>

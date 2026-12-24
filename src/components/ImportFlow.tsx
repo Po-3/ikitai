@@ -4,7 +4,7 @@ import { requestPersist } from '../lib/db'
 import { findDupGroups } from '../lib/dupCheck'
 import { importKml } from '../lib/importKml'
 import { hasAnsweredPrefLookup, runPrefLookup, setPrefLookup } from '../lib/pref'
-import { removeSpots } from '../lib/store'
+import { removeSpots, saveSpots } from '../lib/store'
 import { showToast } from '../lib/toast'
 import ConfirmSheet from './ConfirmSheet'
 import Spinner from './Spinner'
@@ -40,7 +40,7 @@ export default function ImportFlow({ className, children }: { className: string;
       if (r.keptApp) parts.push(`アプリのメモを優先 ${r.keptApp}件`)
       if (r.skipped) parts.push(`点でないため読み飛ばし ${r.skipped}件`)
       const dups = findDupGroups().length
-      if (dups) parts.push(`同じ名前・同じ場所のスポットが ${dups}組あります（設定の「同じスポットの見直し」で確かめられます）`)
+      if (dups) parts.push(`同じ名前・同じ場所のスポットが ${dups}組あります（設定の「登録内容の見直し」で確かめられます）`)
       showToast(parts.join('、'), 'success')
       if (r.missing.length) setDialog({ missing: r.missing, askPref: false })
       else afterMissing()
@@ -79,7 +79,7 @@ export function ImportDialogs() {
           confirmLabel="アプリからも消す"
           cancelLabel="残しておく"
           danger
-          onConfirm={() => { const ids = missing.map((s) => s.id); void removeSpots(ids).then(() => showToast(`${ids.length}件を消しました`)); afterMissing() }}
+          onConfirm={() => { const ids = missing.map((s) => s.id); void removeSpots(ids).then(() => showToast(`${ids.length}件を消しました`, 'info', { label: '元に戻す', run: () => void saveSpots(missing).then(() => showToast('元に戻しました', 'success')) })); afterMissing() }}
           onCancel={afterMissing}
         />
       )}

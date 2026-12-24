@@ -1,9 +1,11 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { useSyncExternalStore } from 'react'
 import type { Spot } from '../types'
 import { db, getMeta, setMeta, type OutboxItem } from './db'
-import { applyRemote, getSpot, getSpots, onLocalChange } from './store'
+import { applyRemote, clearCount, onLocalChange } from './store'
 import { finishLinkLogin, supabase } from './supabase'
 import { mergeFirst, mergePull, type RemoteRow } from './syncMerge'
+import { showToast } from './toast'
 
 // クラウド同期。ログインしている間だけ、スポットとメモをクラウドに預けて、ほかの端末と揃える。
 // - 端末の中の保存（IndexedDB）が元で、通信できないときもそのまま使える。変えた分は控えておき、つながったら送る。
@@ -36,6 +38,19 @@ export const useSync = () => useSyncExternalStore((l) => { listeners.add(l); ret
 
 let uid = ''
 
+// ログインしている人の控え。圏外で開いたとき、ログインの期限を延ばせないだけで「ログアウトした」ように見えないようにする
+const ACCOUNT_KEY = 'ik-account'
+type Account = Pick<SyncState, 'email' | 'hasPassword'>
+const savedAccount = (): Account | null => {
+  try {
+    const a = JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? 'null') as Account | null
+    return a && typeof a.email === 'string' && a.email ? { email: a.email, hasPassword: a.hasPassword === true } : null
+  } catch { return null }
+}
+const keepAccount = (a: Account | null) => {
+  try { if (a) localStorage.setItem(ACCOUNT_KEY, JSON.stringify(a)); else localStorage.removeItem(ACCOUNT_KEY) } catch { /* 控えが残らないだけ */ }
+}
+
 // ---------- ログイン ----------
 
 /** Supabase の認証エラーを、原因と次の操作が分かる言葉にする */
@@ -47,11 +62,12 @@ const authErrorText = (e: { message: string; code?: string }): string => {
   if (c === 'weak_password') return 'このパスワードは使えません。8文字以上で、推測されにくいものにしてください'
   if (c === 'same_password') return 'いまと同じパスワードです'
   if (c === 'reauthentication_needed') return 'ログインしてから時間がたっています。いったんログアウトし、メールでログインし直してから決めてください'
+  if (c === 'email_address_invalid' || c === 'validation_failed') return 'メールアドレスの形が正しくありません'
   if (c === 'otp_expired' || /expired|invalid/i.test(e.message)) {
     return 'このリンクは期限切れか、すでに使用済みです。メールを送り直して、届いたリンクを開かずにコピーして貼り付けてください'
   }
   if (c === 'over_email_send_rate_limit' || /rate limit/i.test(e.message)) return 'メールは1時間に2通までしか送れません。時間をおくか、パスワードでログインしてください'
-  if (/failed to fetch|network/i.test(e.message)) return '通信できませんでした。電波のある場所でもう一度お試しください'
+  if (/failed to fetch|network|load failed/i.test(e.message)) return '通信できませんでした。電波のある場所でもう一度お試しください'
   return e.message
 }
 
@@ -119,14 +135,32 @@ export async function finishLogin(email: string, input: string): Promise<string>
   return error ? authErrorText(error) : ''
 }
 
-/** ログアウトする。端末の中のスポットはそのまま残る */
+/** この端末だけログアウトする（ほかの端末はログインしたまま）。端末の中のスポットはそのまま残る。圏外でもできる */
 export async function signOut() {
-  await supabase?.auth.signOut()
+  await supabase?.auth.signOut({ scope: 'local' })
+  signedOut()
+}
+
+/** ログアウトした状態にする */
+function signedOut() {
+  uid = ''
+  window.clearTimeout(retryTimer)
+  keepAccount(null)
+  set({ email: '', hasPassword: false, okAt: '', error: '', sending: false })
+}
+
+/** いまの同期が終わるのを待つ（長くて10秒） */
+async function idle() {
+  for (let i = 0; i < 100 && state.running; i++) await new Promise((r) => setTimeout(r, 100))
 }
 
 /** クラウドに預けた自分のデータをすべて消して、ログアウトする。端末の中のスポットはそのまま残る */
 export async function deleteCloudData(): Promise<string> {
-  if (!supabase || !uid) return 'ログインしていません'
+  if (!supabase || !uid) return state.email ? '通信できませんでした。電波のある場所でもう一度お試しください' : 'ログインしていません'
+  // 消したあとに、送りかけの変更が届いて残らないようにする
+  window.clearTimeout(timer)
+  timer = 0
+  await idle()
   for (const table of ['ikitai_spots', 'ikitai_meta']) {
     const { error } = await supabase.from(table).delete().eq('user_id', uid)
     if (error) return syncErrorText(error)
@@ -134,6 +168,8 @@ export async function deleteCloudData(): Promise<string> {
   // この端末は、まだどこともつながっていない状態に戻す（次にログインしたら、全部を送り直す）
   await db.transaction('rw', db.outbox, db.meta, async () => { await db.outbox.clear(); await db.meta.bulkDelete(['syncCursor', 'syncUser']) })
   await supabase.auth.signOut()
+  // 通信が切れて、ほかの端末のログアウトまで届かなくても、この端末は必ずログアウトする
+  await signOut()
   return ''
 }
 
@@ -162,27 +198,41 @@ const toRemote = (r: Row): RemoteRow | null => {
 
 /**
  * since より後にクラウドへ書かれた行を、最後まで読む。
- * 1回に返ってくる行数にはサーバー側の上限があり、超えた分は黙って欠ける。上限の値には頼らず、空になるまで続きを読む
+ * 1回に返ってくる行数にはサーバー側の上限があり、超えた分は黙って欠ける。上限の値には頼らず、新しい行が出なくなるまで続きを読む。
+ * 続きは「何行目から」ではなく「どの時刻から」で頼む。読んでいる途中で別の端末が書き換えると、その行がうしろへ移って
+ * 行の番号がずれ、間の行を読み飛ばしてしまうため（境目の行は二度受け取るので、新しいほうだけを残す）
  */
 async function pullRows(since: string | undefined): Promise<Row[]> {
-  const out: Row[] = []
-  for (;;) {
+  const out = new Map<string, Row>()
+  let from = since
+  // same は、同じ時刻の行が1回分より多いときのための送り
+  for (let same = 0; ;) {
     let q = supabase!.from('ikitai_spots').select('spot_id, removed, edited_at, data, updated_at').eq('user_id', uid)
-    if (since) q = q.gt('updated_at', since)
-    const { data, error } = await q.order('updated_at').order('spot_id').range(out.length, out.length + 999)
+    if (from) q = q.gte('updated_at', from)
+    const { data, error } = await q.order('updated_at').order('spot_id').range(same, same + 999)
     if (error) throw error
-    if (!data?.length) return out
-    out.push(...(data as Row[]))
+    const page = (data ?? []) as Row[]
+    let fresh = 0
+    for (const r of page) {
+      if (out.get(r.spot_id)?.updated_at !== r.updated_at) fresh++
+      out.set(r.spot_id, r)
+    }
+    if (!fresh) return [...out.values()]
+    const last = page[page.length - 1].updated_at
+    if (last === from) same += page.length
+    else { from = last; same = 0 }
   }
 }
 
 const CHUNK = 400
 async function pushRows(items: OutboxItem[]) {
   type Out = { user_id: string; spot_id: string; removed: boolean; edited_at: number; data: Spot | null }
-  const rows = items.flatMap((it): Out[] => {
+  // 画面の一覧ではなく、保存してある内容を送る（同時に開いている別の画面で変えたものは、一覧にまだ無いことがある）
+  const saved = await db.spots.bulkGet(items.map((it) => it.id))
+  const rows = items.flatMap((it, i): Out[] => {
+    const s = saved[i]
     if (it.removed) return [{ user_id: uid, spot_id: it.id, removed: true, edited_at: it.at, data: null }]
-    const s = getSpot(it.id)
-    return s ? [{ user_id: uid, spot_id: s.id, removed: false, edited_at: s.updatedAt, data: s }] : []
+    return !s ? [] : [{ user_id: uid, spot_id: s.id, removed: false, edited_at: s.updatedAt, data: s }]
   })
   for (let i = 0; i < rows.length; i += CHUNK) {
     const { error } = await supabase!.from('ikitai_spots').upsert(rows.slice(i, i + CHUNK), { onConflict: 'user_id,spot_id' })
@@ -225,19 +275,17 @@ async function syncMeta() {
 const OVERLAP_MS = 30_000
 
 async function runOnce() {
+  const round = clearCount()
   const first = (await getMeta('syncUser')) !== uid
   const since = first ? undefined : await getMeta('syncCursor')
   const rows = await pullRows(since)
   const remote = rows.map(toRemote).filter((r): r is RemoteRow => !!r)
 
-  const outbox = new Map((await db.outbox.toArray()).map((o) => [o.id, o]))
-  const m = first
-    ? mergeFirst(getSpots(), outbox, remote)
-    : mergePull(new Map(getSpots().map((s) => [s.id, s])), outbox, remote)
-  await applyRemote(m.put, m.del)
-  if (m.drop.length) await db.outbox.bulkDelete(m.drop)
-  const add = m.push.filter((id) => !outbox.has(id) || m.drop.includes(id))
-  if (add.length) await db.outbox.bulkPut(add.map((id) => ({ id, removed: false, at: Date.now() })))
+  // 受け取っている間に端末の中身が消されたら、その前提で決めたことは使わない（次の回に、最初から受け取り直す）
+  if (clearCount() !== round) { again = true; return }
+  await applyRemote((local, outbox) => (first
+    ? mergeFirst(local, outbox, remote)
+    : mergePull(new Map(local.map((s) => [s.id, s])), outbox, remote)))
 
   // 送る。送っている間にまた変えたもの（控えの時刻が変わったもの）は、次の回に送る
   const items = await db.outbox.toArray()
@@ -252,6 +300,7 @@ async function runOnce() {
   }
   await syncMeta()
 
+  if (clearCount() !== round) { again = true; return }
   if (rows.length) {
     const last = rows.reduce((mx, r) => Math.max(mx, Date.parse(r.updated_at)), 0)
     if (last) await setMeta('syncCursor', new Date(last - OVERLAP_MS).toISOString())
@@ -263,7 +312,14 @@ let again = false
 let lastAt = 0
 /** いますぐ同期する。走っている最中に呼ばれたら、終わったあとにもう一度だけ走らせる */
 export async function syncNow(): Promise<boolean> {
-  if (!supabase || !uid) return false
+  if (!supabase) return false
+  window.clearTimeout(retryTimer)
+  if (!uid && !(await resume())) {
+    // ログインの部品は、期限を延ばせなかったあと1分ほど同じ失敗を返す。つながってから長く待たせないよう、間は30秒までにする
+    tries = Math.min(tries, 1)
+    if (state.email && navigator.onLine !== false) retryLater()
+    return false
+  }
   if (state.running) { again = true; return false }
   // 圏外と分かっているときは、試さずにすぐ知らせる（通信の部品が何度か試し直すので、待つと数秒かかる）。
   // つながったときの合図（online）で、送り直す
@@ -272,19 +328,42 @@ export async function syncNow(): Promise<boolean> {
     return false
   }
   set({ running: true })
-  let ok = false
+  let ok = false, retry = false
   try {
     do { again = false; await runOnce() } while (again)
     ok = true
     lastAt = Date.now()
+    tries = 0
     set({ okAt: new Date().toISOString(), error: '' })
   } catch (e) {
-    set({ error: syncErrorText(e) })
+    set({ error: uid ? syncErrorText(e) : '' })
+    retry = !!uid
   } finally {
     // 送るのを待っている変更が残っていれば、「同期しています」は出したままにする
     set({ running: false, sending: timer !== 0 && state.sending, pending: await db.outbox.count() })
   }
+  if (retry) retryLater()
   return ok
+}
+
+let retryTimer = 0
+let tries = 0
+/** 失敗したら、間をあけてやり直す（10秒・30秒・1分半・5分、そのあとは5分ごと）。画面を見ていない間は、戻ったときに任せる */
+function retryLater() {
+  window.clearTimeout(retryTimer)
+  const wait = [10, 30, 90, 300][Math.min(tries++, 3)] * 1000
+  retryTimer = window.setTimeout(() => { if (document.visibilityState === 'visible') void syncNow() }, wait)
+}
+
+/** ログインの期限を延ばせないまま開いた（圏外など）あと、つながっていれば、ログインの続きを取り戻す */
+async function resume(): Promise<boolean> {
+  if (!supabase || !state.email) return false
+  const offline = navigator.onLine === false
+  const { data } = offline ? { data: { session: null } } : await supabase.auth.getSession()
+  if (data.session) { uid = data.session.user.id; return true }
+  // 待っている間にログアウトになっていたら、何も出さない
+  if (state.email) set({ error: offline ? '圏外です。つながったら同期します' : '通信できませんでした。つながったら、自動でやり直します', sending: false, pending: await db.outbox.count() })
+  return false
 }
 
 let timer = 0
@@ -292,7 +371,8 @@ let timer = 0
 function schedule(quiet = false) {
   void db.outbox.count().then((n) => set({ pending: n }))
   if (!uid) return
-  if (!quiet) set({ sending: true })
+  // 前の失敗で待ち時間が延びていても、新しく変えたら、短い間隔からやり直す
+  if (!quiet) { tries = 0; set({ sending: true }) }
   window.clearTimeout(timer)
   // 送り終わる前にアプリを閉じられにくいよう、待ちは短くする（続けて起きた書き換えは、1回にまとまる）
   timer = window.setTimeout(() => { timer = 0; void syncNow() }, 600)
@@ -306,7 +386,7 @@ function flush() {
 }
 /** この端末を使い始めたときの同期（ついさっき同期したばかりなら省く） */
 function onReturn() {
-  if (uid && Date.now() - lastAt > 15_000) void syncNow()
+  if (state.email && Date.now() - lastAt > 15_000) void syncNow()
 }
 
 let started = false
@@ -315,19 +395,37 @@ export async function initSync() {
   if (!supabase || started) return
   started = true
   onLocalChange(schedule)
+  // 前にログインしていた人が分かっていれば、確かめ終わるのを待たずに見せる
+  const known = savedAccount()
+  if (known) set({ ...known, ready: true, pending: await db.outbox.count() })
   const linkError = await finishLinkLogin()
-  if (linkError) set({ error: authErrorText({ message: linkError }) })
-  const { data } = await supabase.auth.getSession()
-  uid = data.session?.user.id ?? ''
-  set({ email: data.session?.user.email ?? '', hasPassword: data.session?.user.user_metadata?.has_password === true, ready: true, pending: await db.outbox.count() })
+  // ログインしていないときの設定画面には失敗の理由を出す場所が無いので、お知らせで出す
+  if (linkError) showToast(authErrorText({ message: linkError }), 'error')
+  const login = (user: { id: string; email?: string; user_metadata?: Record<string, unknown> }) => {
+    uid = user.id
+    const a = { email: user.email ?? '', hasPassword: user.user_metadata?.has_password === true }
+    keepAccount(a)
+    set({ ...a, ready: true })
+  }
+  const { data, error } = await supabase.auth.getSession()
+  if (data.session) login(data.session.user)
+  // 通信できずに期限を延ばせないだけなら、ログインしたままにする（ログインの情報は端末に残っている）
+  else if (error && isAuthRetryableFetchError(error) && known) set({ error: '通信できませんでした。つながったら、自動でやり直します' })
+  else signedOut()
+  set({ ready: true, pending: await db.outbox.count() })
   if (uid) void syncNow()
+  else if (state.email) retryLater()
   supabase.auth.onAuthStateChange((event, session) => {
-    const next = session?.user.id ?? ''
+    if (!session) {
+      // ログアウトの知らせのときだけ外す。圏外で期限を延ばせなかっただけの「ログインなし」では外さない
+      if (event === 'SIGNED_OUT') signedOut()
+      return
+    }
+    const next = session.user.id
     const changed = next !== uid
-    uid = next
-    set({ email: session?.user.email ?? '', hasPassword: session?.user.user_metadata?.has_password === true, ...(next ? {} : { okAt: '', error: '' }) })
+    login(session.user)
     // 見張りを始めた直後の1回（いまの状態の通知）では同期しない（上で始めた同期と二重になる）
-    if (event === 'INITIAL_SESSION' || !next || !changed) return
+    if (event === 'INITIAL_SESSION' || !changed) return
     // ログインの処理の中から続けて通信すると待ち合わせで止まることがあるので、いったん抜けてから同期する
     window.setTimeout(() => void syncNow(), 0)
   })
@@ -341,5 +439,5 @@ export async function initSync() {
   window.addEventListener('focus', onReturn)
   window.addEventListener('pagehide', flush)
   // 圏外から戻ったら、送れなかった変更を送り直す
-  window.addEventListener('online', () => { if (uid) void syncNow() })
+  window.addEventListener('online', () => { if (state.email) void syncNow() })
 }

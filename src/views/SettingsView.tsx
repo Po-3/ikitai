@@ -92,6 +92,8 @@ export default function SettingsView() {
   const [exported, setExported] = useState(lastExport)
   const dups = useMemo(() => findDupGroups(spots).length, [spots])
 
+  // 書き出しに失敗したとき（空き容量が無いなど）、押しても何も起きないように見えないようにする
+  const tell = (run: () => Promise<void>) => void run().catch(() => showToast('書き出せませんでした。もう一度お試しください', 'error'))
   const onExportKml = async () => {
     if (await saveTextFile(`行きたいところ_${stamp()}.kml`, await exportKml(), 'application/vnd.google-earth.kml+xml')) {
       const day = fmtDate(today())
@@ -111,7 +113,8 @@ export default function SettingsView() {
 
   return (
     <Screen>
-      <div className="h-full overflow-y-auto pb-8" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      {/* relative は外さない: 中の見えない入力欄（sr-only は absolute）が枠の外へはみ出し、ページごと下へ送れて、何もない画面が出る */}
+      <div className="relative h-full overflow-y-auto pb-8" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <h1 className="px-4 pt-4 text-2xl font-bold">設定</h1>
         <p className="px-4 mt-1 text-sm text-ink-muted">{spots.length.toLocaleString()}件を登録中{fromApp > 0 && `（うち、このアプリで登録 ${fromApp.toLocaleString()}件）`}</p>
 
@@ -130,7 +133,7 @@ export default function SettingsView() {
         </Section>
 
         <Section title="Googleマイマップ">
-          <button className={`${row} disabled:opacity-50`} onClick={() => void onExportKml()} disabled={!spots.length}>
+          <button className={`${row} disabled:opacity-50`} onClick={() => tell(onExportKml)} disabled={!spots.length}>
             <Text title="マイマップ用のKMLを書き出す" sub={`マイマップの「インポート」で、レイヤもピンの色も元の形に戻せます。${exported ? `前回 ${exported}` : ''}`} />{chevron}
           </button>
           <ImportFlow className={row}>
@@ -139,7 +142,7 @@ export default function SettingsView() {
         </Section>
 
         <Section title="バックアップ">
-          <button className={`${row} disabled:opacity-50`} onClick={() => void onBackup()} disabled={!spots.length}>
+          <button className={`${row} disabled:opacity-50`} onClick={() => tell(onBackup)} disabled={!spots.length}>
             <Text title="バックアップを書き出す" sub="いまの内容を丸ごと、1つのファイルに控えます。" />{chevron}
           </button>
           <button className={row} onClick={() => restoreInput.current?.click()}>

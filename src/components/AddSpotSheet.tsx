@@ -148,7 +148,8 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm text-ink-muted">地方（レイヤ）
               <select value={region} onChange={(e) => onChange({ region: e.target.value })} className={`${field} mt-1 text-ink-text`}>
-                {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                {/* マイマップに、地方とは別の名前のレイヤがあれば、それも選べるようにする */}
+                {[...new Set([...REGIONS, ...spots.map((s) => s.region), region])].map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </label>
             <label className="block text-sm text-ink-muted">都道府県

@@ -54,6 +54,9 @@ const HEAD = { x: 20, y: 15, r: 13.2 }
 const FONT = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif'
 // まとめ表示の設定は、512px のタイルを基準にした数え方（Googleの縮尺より1つ小さい）
 const CLUSTER_MAX_ZOOM = 11
+// 地図の外側に余分に描く幅（px）と、描く点の数の上限（スマホ・タブレットでは届かない。とても大きい画面で重くなりすぎないため）
+const MARGIN = 256
+const MAX_PIXELS = 32_000_000
 const WORLD: [number, number, number, number] = [-180, -85, 180, 85]
 
 interface Item { lng: number; lat: number; count: number; clusterId?: number; id?: string }
@@ -211,20 +214,22 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     const proj = overlay.getProjection()
     if (!proj) return
     const w = o.container.clientWidth, h = o.container.clientHeight
-    // 画面の左上が、重ねた層の座標でどこに当たるかを求め、周囲に半画面ぶん余分に描く（動かしている間の欠け対策）
+    // 画面の左上が、重ねた層の座標でどこに当たるかを求め、周囲に余分に描く（動かしている間の欠け対策）
     const origin = proj.fromContainerPixelToLatLng(new google.maps.Point(0, 0))
     if (!origin) return
     const base = proj.fromLatLngToDivPixel(origin)!
-    const mx = w / 2, my = h / 2
-    const ratio = window.devicePixelRatio || 1
-    canvas.width = (w + mx * 2) * ratio
-    canvas.height = (h + my * 2) * ratio
+    const mx = Math.min(w / 2, MARGIN), my = Math.min(h / 2, MARGIN)
+    const ratio = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / ((w + mx * 2) * (h + my * 2))))
+    // 大きさを入れ直すと、同じ大きさでも描く場所を作り直すので、変わったときだけにする
+    const cw = Math.floor((w + mx * 2) * ratio), ch = Math.floor((h + my * 2) * ratio)
+    const g = canvas.getContext('2d')!
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch }
+    else { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch) }
     canvas.style.width = `${w + mx * 2}px`
     canvas.style.height = `${h + my * 2}px`
     canvas.style.left = `${base.x - mx}px`
     canvas.style.top = `${base.y - my}px`
-    const g = canvas.getContext('2d')!
-    g.scale(ratio, ratio)
+    g.setTransform(ratio, 0, 0, ratio, 0, 0)
     const at = (lng: number, lat: number): [number, number] | null => {
       const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(lat, lng))
       if (!p) return null

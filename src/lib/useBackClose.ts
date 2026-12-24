@@ -17,6 +17,8 @@ import { useEffect, useRef } from 'react'
  * 履歴の状態には、ルーター（react-router）が使っている内容をそのまま引き継いだうえで印を足す。
  * 引き継がないと、ルーターが「何番目のページか」を見失う。
  */
+// 重ねた画面を出したまま読み込み直すと、履歴には前の印が残っている（アプリの更新・下へ引いての読み込み直し・端末による復元）。
+// 番号が重なると、「戻る」で閉じる相手を取り違えるので、残っている印は外し、番号はその続きから始める
 let seq = 0
 const active = new Map<number, () => void | boolean>() // 積んである画面の番号 → 閉じる処理
 let busy = false // こちらで history.back() を呼んで、その完了（popstate）を待っている
@@ -24,6 +26,15 @@ const waiting: (() => void)[] = []
 
 const markOf = (state: unknown): number =>
   state && typeof state === 'object' ? Number((state as { mhOverlay?: number }).mhOverlay) || 0 : 0
+
+if (typeof window !== 'undefined') {
+  const left = markOf(window.history.state)
+  if (left) {
+    seq = left
+    const { mhOverlay: _, ...rest } = window.history.state as { mhOverlay?: number }
+    try { window.history.replaceState(rest, '') } catch { /* 外せなくても動く */ }
+  }
+}
 
 const ownBack = () => { busy = true; window.history.back() }
 const flush = () => { while (!busy && waiting.length) waiting.shift()!() }

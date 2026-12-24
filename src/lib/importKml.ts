@@ -1,6 +1,7 @@
 import type { Spot } from '../types'
 import { getMeta, setMeta } from './db'
-import { buildKml, parseKml, spotFromPlace, type KmlPlace } from './kml'
+import { buildKml, memoForExport, parseKml, placeKey, spotFromPlace, type KmlPlace } from './kml'
+import { parseAddedAt } from './memoParse'
 import { distSq } from './geo'
 import { getSpots, newId, saveSpots } from './store'
 import { setSyncedMeta } from './sync'
@@ -27,13 +28,15 @@ const MOVED_SQ = (0.5 / 111.32) ** 2
  * - 名前だけ・位置だけ変わったピン: 同じものとして追いかける
  * - レイヤ（地方）: マイマップ側で移していれば取り込む。アプリで移したレイヤは残す
  * - ジャンル・都道府県は、アプリ側をそのまま残す
+ * - アプリで登録したスポットも、書き出したKMLをマイマップに入れて書き出し直せば、ファイルに入ってくる。
+ *   名前と位置で見分けて、同じスポットとしてつなぐ（別のものとして足すと、二重に登録されてしまう）
  */
 export async function importKml(source: string): Promise<ImportResult> {
   const file = parseKml(source)
   const mine = getSpots().filter((s) => s.origin === 'kml')
   const byKey = new Map(mine.filter((s) => s.kmlKey).map((s) => [s.kmlKey!, s]))
   const matched = new Set<string>()
-  const pending: KmlPlace[] = []
+  let pending: KmlPlace[] = []
   const changed: Spot[] = []
   const seqOf = new Map(file.places.map((p, i) => [p, i]))
   let added = 0, updated = 0, keptApp = 0
@@ -55,6 +58,8 @@ export async function importKml(source: string): Promise<ImportResult> {
     }
     // 位置が変わったら、都道府県は調べ直す
     if (next.lat !== cur.lat || next.lng !== cur.lng) next.pref = undefined
+    // 登録日がまだ無く、マイマップ側でメモに日付が足されていれば、それを登録日にする
+    if (!cur.addedAt && next.memo !== cur.memo) next.addedAt = parseAddedAt(next.memo)
     const same = next.name === cur.name && next.lat === cur.lat && next.lng === cur.lng && next.region === cur.region
       && next.kmlRegion === cur.kmlRegion && next.memo === cur.memo && next.kmlMemo === cur.kmlMemo && next.kmlKey === cur.kmlKey && next.kmlStyle === cur.kmlStyle && next.seq === cur.seq
     if (!same) { changed.push({ ...next, updatedAt: Date.now() }); updated++ }
@@ -78,6 +83,24 @@ export async function importKml(source: string): Promise<ImportResult> {
     apply({ ...holder, mergedKeys: rest.length ? rest : undefined }, p)
   }
 
+  // アプリで登録したスポットを、マイマップのピンとつなぐ。以後は、マイマップ由来のスポットと同じに扱う
+  const adopt = (cur: Spot, p: KmlPlace) => {
+    const sent = memoForExport(cur)
+    // 書き出したままのメモ、またはそれに書き足したメモなら、マイマップ側を使う。違っていれば、アプリ側のメモを残す
+    // （残すときも、書き出しで先頭に付けていた登録日は、メモの中に入れておく。次の書き出しで日付が消えないように）
+    const theirs = p.memo === sent || p.memo.includes(cur.memo)
+    apply({ ...cur, origin: 'kml', memo: theirs ? cur.memo : sent, kmlMemo: theirs ? cur.memo : p.memo, ...(cur.region !== p.region ? { kmlRegion: p.region } : {}) }, p)
+    if (!theirs) keptApp++
+  }
+  const apps = getSpots().filter((s) => s.origin === 'app')
+  const byPlace = new Map<string, Spot[]>()
+  for (const s of apps) { const k = placeKey(s.name, s.lat, s.lng); byPlace.set(k, [...(byPlace.get(k) ?? []), s]) }
+  pending = pending.filter((p) => {
+    const cur = byPlace.get(placeKey(p.name, p.lat, p.lng))?.find((s) => !matched.has(s.id))
+    if (cur) adopt(cur, p)
+    return !cur
+  })
+
   // 鍵が合わなかったもの同士を、位置（名前を変えた）→ 名前と近さ（ピンを動かした）の順に突き合わせる
   const rest = () => mine.filter((s) => !matched.has(s.id))
   const fresh: KmlPlace[] = []
@@ -85,7 +108,10 @@ export async function importKml(source: string): Promise<ImportResult> {
     const pool = rest()
     const cur = pool.find((s) => coordKey(s) === coordKey(p))
       ?? pool.find((s) => s.name === p.name && distSq(s, p) < MOVED_SQ)
-    if (cur) apply(cur, p)
+    if (cur) { apply(cur, p); continue }
+    // アプリで登録したもののうち、マイマップでピンを動かしたもの
+    const app = apps.find((s) => !matched.has(s.id) && s.name === p.name && distSq(s, p) < MOVED_SQ)
+    if (app) adopt(app, p)
     else fresh.push(p)
   }
   for (const p of fresh) { changed.push(spotFromPlace(p, newId(), seqOf.get(p)!)); added++ }

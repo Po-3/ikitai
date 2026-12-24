@@ -76,7 +76,8 @@ export function applyFilters(spots: Spot[], f: Filters, me: Me | null): Spot[] {
     out.sort((a, b) => a.name.localeCompare(b.name, 'ja'))
   } else {
     // 登録の新しい順（日付が読み取れなかったものは後ろ）
-    out.sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? ''))
+    // 同じ日のものは、あとから登録したほう（マイマップのレイヤでは、下にあるほう）を先にする
+    out.sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? '') || b.seq - a.seq)
   }
   return out
 }

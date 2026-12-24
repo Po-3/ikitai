@@ -9,7 +9,7 @@ import { directionsUrl, googleSearchUrl } from '../lib/mapLink'
 import { findDates, fmtDate } from '../lib/memoParse'
 import { regionPatch } from '../lib/layerCheck'
 import { PREF_NAMES } from '../lib/prefNames'
-import { patchSpot, removeSpots, saveSpot, useMe } from '../lib/store'
+import { getSpots, patchSpot, removeSpots, saveSpot, useMe } from '../lib/store'
 import { showToast } from '../lib/toast'
 import { showOnMap } from '../lib/ui'
 import { useBackClose } from '../lib/useBackClose'
@@ -18,13 +18,27 @@ import { useDialogFocus } from '../lib/useDialogFocus'
 import ConfirmSheet from './ConfirmSheet'
 import GenreIcon from './GenreIcon'
 
+/** 文をURLとそれ以外に分ける（奇数番目がURL）。URLのすぐ後ろに続く日本語・句読点・閉じかっこは含めない */
+function splitUrls(text: string): string[] {
+  const out: string[] = []
+  let at = 0
+  for (const m of text.matchAll(/https?:\/\/[\w\-.~:/?#[\]@!$&'()*+,;=%]+/g)) {
+    let url = m[0].replace(/[.,;:!?'\]]+$/, '')
+    // 「…/Foo_(bar)」のように、URLの中で開いたかっこは残す
+    while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1).replace(/[.,;:!?'\]]+$/, '')
+    out.push(text.slice(at, m.index), url)
+    at = m.index + url.length
+  }
+  out.push(text.slice(at))
+  return out
+}
+
 /** メモの中のURLを、押せるリンクにする */
 function Memo({ text }: { text: string }) {
-  const parts = text.split(/(https?:\/\/[^\s<>"']+)/g)
   return (
     <p className="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words">
-      {parts.map((p, i) =>
-        /^https?:\/\//.test(p)
+      {splitUrls(text).map((p, i) =>
+        i % 2
           ? <a key={i} href={p} target="_blank" rel="noreferrer" className="text-accent-blue underline break-all">{p}</a>
           : p,
       )}
@@ -35,26 +49,35 @@ function Memo({ text }: { text: string }) {
 const field = 'w-full rounded-xl bg-ink-card border border-ink-line px-3 py-2 text-base outline-none'
 
 function Editor({ spot, onDone }: { spot: Spot; onDone: () => void }) {
+  // 開いたときの内容。書いている間に別の端末の変更が届いても、ここで変えなかった項目は上書きしない
+  const [was] = useState(spot)
   const [name, setName] = useState(spot.name)
   const [memo, setMemo] = useState(spot.memo)
-  const genreWas = genreOf(spot) ?? ''
+  const [genreWas] = useState(() => genreOf(spot) ?? '')
   const [genre, setGenre] = useState(genreWas)
   const [region, setRegion] = useState(spot.region)
   // 都道府県はアプリの中だけの情報。マイマップ用のKMLには出さない（レイヤは「地方」のまま）
-  const prefWas = spot.pref && spot.pref !== '00' ? spot.pref : ''
+  const prefWas = was.pref && was.pref !== '00' ? was.pref : ''
   const [pref, setPref] = useState(prefWas)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  useDirty(name !== spot.name || memo !== spot.memo || genre !== genreWas || region !== spot.region || pref !== prefWas)
+  useDirty(name !== was.name || memo !== was.memo || genre !== genreWas || region !== was.region || pref !== prefWas)
 
   const save = async () => {
     if (!name.trim()) { showToast('名前を入れてください', 'error'); return }
-    await patchSpot(spot.id, {
-      name: name.trim(), memo: memo.trim(), ...regionPatch(spot, region),
+    const patch: Partial<Spot> = {
+      ...(name !== was.name ? { name: name.trim() } : {}),
+      ...(memo !== was.memo ? { memo: memo.trim() } : {}),
+      ...(region !== was.region ? regionPatch(spot, region) : {}),
       // 変えたときだけ書く（推定で出しているだけのジャンルを、手で選んだものとして保存しない）。空の文字は「未分類」を選んだ印
       ...(genre !== genreWas ? { genre } : {}),
       // 変えたときだけ書く。空にしたときは '00'（不明）にして、自動の調べ直しで勝手に戻らないようにする
       ...(pref !== prefWas ? { pref: pref || '00' } : {}),
-    })
+    }
+    // 何も変えていなければ、書き込みも同期もしない
+    if (!Object.keys(patch).length) { onDone(); return }
+    try {
+      if (!(await patchSpot(spot.id, patch))) { showToast('このスポットは、ほかの端末で消されています', 'error'); return }
+    } catch { showToast('保存できませんでした。もう一度お試しください', 'error'); return }
     showToast('保存しました', 'success')
     onDone()
   }
@@ -70,7 +93,7 @@ function Editor({ spot, onDone }: { spot: Spot; onDone: () => void }) {
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm text-ink-muted">地方（レイヤ）
           <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${field} mt-1 text-ink-text`}>
-            {[...new Set([...REGIONS, spot.region])].map((r) => <option key={r} value={r}>{r}</option>)}
+            {[...new Set([...REGIONS, ...getSpots().map((s) => s.region)])].map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
         </label>
         <label className="block text-sm text-ink-muted">都道府県

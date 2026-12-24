@@ -109,7 +109,7 @@ export default function DupCheckSheet({ onClose }: { onClose: () => void }) {
         <h2 className="text-lg font-semibold">同じスポットの見直し</h2>
         <button onClick={onClose} className="rounded-full px-4 h-9 text-sm font-medium bg-ink-card">閉じる</button>
       </header>
-      <div className="flex-1 min-h-0 overflow-y-auto pb-10 safe-b">
+      <div className="relative flex-1 min-h-0 overflow-y-auto" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 2.5rem)' }}>
         <div className="mx-auto max-w-lg lg:max-w-2xl">
           <p className="px-4 pt-4 text-sm leading-relaxed">
             同じ名前で、同じ場所（約100m以内）に登録されているスポットです。

@@ -13,7 +13,7 @@ import { activeCount, applyFilters, getFilters, resetFilters, setFilters, useFil
 import { distSq } from '../lib/geo'
 import { genreOf } from '../lib/genre'
 import { createMap, type Bounds, type LngLat, type MapEngine } from '../lib/mapEngine'
-import { getMe, locate, useMe, useSpots } from '../lib/store'
+import { getMe, locate, locateIfAllowed, meAge, useMe, useSpots } from '../lib/store'
 import { useIsDark } from '../lib/theme'
 import type { Spot } from '../types'
 import { showToast } from '../lib/toast'
@@ -29,6 +29,8 @@ const AREA_KEY = 'ik-area-list'
 const ME_ZOOM = 13
 // ほかのアプリからこれだけ時間をあけて戻ったら、開き直したのと同じに扱って現在地へ戻す
 const AWAY_MS = 30 * 60 * 1000
+// 取ってからこれより時間がたった現在地は、アプリに戻ったときに取り直す
+const ME_FRESH_MS = 60 * 1000
 // 最初は日本全体が入る縮尺
 const JAPAN: { center: LngLat; zoom: number } = { center: [137.2, 37.6], zoom: 5 }
 
@@ -194,6 +196,14 @@ export default function MapView({ active }: { active: boolean }) {
     return () => { dead = true; engine.current?.destroy(); engine.current = null; setReady(0) }
   }, [attempt, dark])
 
+  // 圏外などで地図を読み込めなかったときは、つながったら自動で読み込み直す
+  useEffect(() => {
+    if (failed !== 'load') return
+    const retry = () => setAttempt((n) => n + 1)
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [failed])
+
   // 絞り込みの結果を点にする。選んでいるスポットは、絞り込みから外れていても点を残す
   useEffect(() => {
     if (!ready) return
@@ -313,7 +323,10 @@ export default function MapView({ active }: { active: boolean }) {
     const onVisible = () => {
       // 検索窓に入力の印を残したまま離れると、戻ったときに文字入力の画面がおかしくなることがあるので、外しておく
       if (document.hidden) { hiddenAt = Date.now(); blurSearch(); return }
-      if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS) { touched.current = false; void goToMe() }
+      const long = !!hiddenAt && Date.now() - hiddenAt >= AWAY_MS
+      if (long) touched.current = false
+      // 離れている間に移動していることがあるので、現在地を取り直してから動かす（「ここから○km」や近い順にも使う）
+      if (long || meAge() > ME_FRESH_MS) void locateIfAllowed().then(() => { if (long) void goToMe() })
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {

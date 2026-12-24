@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { Spot } from '../types'
-import { getSpots, saveSpots } from './store'
+import { getSpot, getSpots, savePrefs } from './store'
 
 // 都道府県の判定。マイマップには地方（レイヤ）しか無いので、座標から調べる。
 // 国土地理院の「逆ジオコーダ」に緯度・経度だけを送り、市区町村コードの先頭2桁を都道府県として使う。
@@ -19,6 +19,8 @@ export function setPrefLookup(on: boolean) {
 
 let enabled = isPrefLookupOn()
 let running = false
+// 調べている最中に、もう一度頼まれたか（調べている間に登録したスポットを、取り残さないため）
+let again = false
 let done = 0
 let total = 0
 const listeners = new Set<() => void>()
@@ -68,35 +70,39 @@ async function lookup(s: Spot): Promise<string | null> {
 
 /** まだ都道府県が入っていないスポットを順に調べる。相手のサーバーに負担をかけないよう、同時に2件まで */
 export async function runPrefLookup() {
-  if (running || !enabled || !navigator.onLine) return
+  if (running) { again = true; return }
+  if (!enabled || !navigator.onLine) return
+  again = false
   const queue = getSpots().filter(isPending)
   if (!queue.length) return
   running = true; done = 0; total = queue.length
   emit()
   let failures = 0
-  let buffer: Spot[] = []
-  const flush = async () => { const b = buffer; buffer = []; await saveSpots(b, true) }
+  let found = new Map<string, string>()
+  const flush = async () => { const f = found; found = new Map(); await savePrefs(f) }
   const worker = async () => {
     while (queue.length && enabled && failures < 8) {
       const s = queue.shift()!
       try {
         const pref = await lookup(s)
-        // 調べている間に書き換えられていたら、新しいほうへ都道府県だけを足す
-        const cur = getSpots().find((x) => x.id === s.id)
-        // 手で直してあるもの（調べている間に都道府県が入った）は上書きしない
-        if (cur && pref && (!cur.pref || cur.pref === '00')) buffer.push({ ...cur, pref })
+        // 調べている間に場所が変わったものは、次の回に調べ直す
+        const cur = getSpot(s.id)
+        if (cur && pref && cur.lat === s.lat && cur.lng === s.lng) found.set(s.id, pref)
         failures = 0
       } catch { failures++ }
       done++
-      if (buffer.length >= 25) await flush()
+      if (found.size >= 25) await flush()
       if (done % 5 === 0) emit()
       await new Promise((r) => setTimeout(r, 120))
     }
   }
-  await Promise.all([worker(), worker()])
-  await flush()
+  try {
+    await Promise.all([worker(), worker()])
+    await flush()
+  } catch { failures = 8 /* 保存できなかった。次に開いたときに調べ直す */ }
   // 最後まで調べ終えたら、「不明」のやり直しは済んだことにする
   if (!queue.length && failures < 8) { try { localStorage.setItem(NEAR_KEY, '1') } catch { /* 保存できなくても動く */ } }
   running = false
   emit()
+  if (again && failures < 8) void runPrefLookup()
 }

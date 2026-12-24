@@ -105,7 +105,7 @@ export default function LayerCheckSheet({ onClose }: { onClose: () => void }) {
         <h2 className="text-lg font-semibold">レイヤの見直し</h2>
         <button onClick={onClose} className="rounded-full px-4 h-9 text-sm font-medium bg-ink-card">閉じる</button>
       </header>
-      <div className="flex-1 min-h-0 overflow-y-auto pb-10 safe-b">
+      <div className="relative flex-1 min-h-0 overflow-y-auto" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 2.5rem)' }}>
         <div className="mx-auto max-w-lg lg:max-w-2xl">
           <p className="px-4 pt-4 text-sm leading-relaxed">
             都道府県から見て、いつもと違うレイヤ（地方）に入っているスポットです。

@@ -23,6 +23,10 @@ export interface MergeResult {
   push: string[]
 }
 
+/** 中身が同じか（項目の並び順は問わない。クラウドから返ってくると、並びが変わっているため） */
+const sameSpot = (a: Spot, b: Spot): boolean =>
+  ([...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof Spot)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
+
 const hasPref = (s: Spot | null | undefined) => !!s?.pref && s.pref !== '00'
 
 /** ふだんの同期: 前回のあとにクラウドで変わった行を取り込む */
@@ -50,7 +54,9 @@ export function mergePull(local: Map<string, Spot>, outbox: Map<string, OutboxIt
       if (ob) out.drop.push(r.id)
     } else if (cur.updatedAt === r.editedAt) {
       // 同じ版。都道府県だけは、端末ごとに自動で調べて足すので、こちらに無ければもらう
-      if (!hasPref(cur) && hasPref(r.data)) out.put.push({ ...cur, pref: r.data.pref })
+      if (!hasPref(cur) && hasPref(r.data)) out.put.push({ ...(ob ? cur : r.data), pref: r.data.pref })
+      // 2つの端末で、変えた時刻がぴったり同じだったとき。クラウドに残ったほうにそろえる（食い違ったままにしない）
+      else if (!ob && !sameSpot(cur, { ...r.data, pref: cur.pref })) out.put.push({ ...r.data, ...(hasPref(r.data) || !cur.pref ? {} : { pref: cur.pref }) })
     } else if (!ob) {
       out.push.push(r.id)
     }

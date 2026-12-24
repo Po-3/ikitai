@@ -82,7 +82,7 @@ export default function SyncSection() {
       {confirm === 'out' && (
         <ConfirmSheet
           title="ログアウトしますか？"
-          message="この端末のスポットとメモは残ります。ログアウト中の変更は、次にログインしたときに同期されます。"
+          message="この端末だけログアウトします。スポットとメモは残ります。ログアウト中の変更は、次にログインしたときに同期されます。"
           confirmLabel="ログアウト"
           onCancel={() => setConfirm('')}
           onConfirm={() => { setConfirm(''); void signOut().then(() => showToast('ログアウトしました')) }}
