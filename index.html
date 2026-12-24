@@ -13,6 +13,11 @@
       }
     </script>
     <meta name="robots" content="noindex, nofollow" />
+    <!-- 送信元（Referer）を、サイトの名前だけでなくページのURL（…/ikitai/）まで送る。
+         Googleマップのキーは「https://po-3.github.io/ikitai/ からだけ使える」制限にしてあり、
+         店名検索（Places API）はこの送信元で照合されるので、既定のまま（サイトの名前だけ）だと拒否される。
+         「#」より後ろ（画面の場所やログインの情報）は、もともと送信元に含まれない。 -->
+    <meta name="referrer" content="no-referrer-when-downgrade" />
     <meta name="theme-color" content="#f2f2f7" />
     <script>
       // 暗い画面・文字の大きさを、最初の描画より前に当てる（lib/theme.ts と同じ規則）
