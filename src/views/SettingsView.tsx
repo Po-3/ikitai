@@ -65,7 +65,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
       <span>{label}</span>
       <div role="group" aria-label={label} className="rounded-full bg-ink-card p-0.5 flex">
         {options.map((o) => (
-          <button key={o.v} onClick={() => onChange(o.v)} aria-pressed={value === o.v} className={`px-3 h-9 rounded-full text-sm ${value === o.v ? 'bg-ink-soft shadow-sm font-medium' : 'text-ink-muted'}`}>
+          <button key={o.v} onClick={() => onChange(o.v)} aria-pressed={value === o.v} className={`px-3.5 h-10 rounded-full text-sm ${value === o.v ? 'bg-ink-soft shadow-sm font-medium' : 'text-ink-muted'}`}>
             {o.label}
           </button>
         ))}

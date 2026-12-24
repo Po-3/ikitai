@@ -26,18 +26,18 @@ export default function AreaSheet({ list, total, center, hidden, onPick, onFitAl
       data-sheet
       ref={drag.sheetRef}
       aria-label="この範囲のスポット"
-      className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'h-[88%]' : 'h-[50%]'} ${hidden ? 'invisible' : ''} flex flex-col bg-ink-soft rounded-t-3xl overflow-hidden shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg`}
+      className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'h-[88%]' : 'h-[50%]'} ${hidden ? 'invisible' : ''} flex flex-col bg-ink-soft rounded-t-3xl overflow-hidden shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg short:h-[92%] short:mx-0 short:left-3 short:right-auto short:w-[20rem]`}
       style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out, height 200ms ease-out' }}
     >
       <div className="shrink-0 touch-none cursor-grab active:cursor-grabbing pt-3 pb-1" {...drag.handleProps}>
         <div className="w-10 h-1 bg-ink-line rounded-full mx-auto" />
       </div>
       <div className="shrink-0 pl-5 pr-4 pb-2 flex items-center gap-3">
-        <h2 className="min-w-0 flex-1 font-semibold" aria-live="polite">この範囲に {list.length.toLocaleString()}件</h2>
+        <h2 className="min-w-0 flex-1 font-semibold whitespace-nowrap" aria-live="polite">この範囲に {list.length.toLocaleString()}件</h2>
         {total > list.length && (
-          <button onClick={onFitAll} className="shrink-0 h-9 px-3 rounded-full text-sm font-medium text-accent-blue active:bg-ink-card">全{total.toLocaleString()}件を表示</button>
+          <button onClick={onFitAll} className="hit shrink-0 h-9 px-2 rounded-full text-sm font-medium text-accent-blue active:bg-ink-card">全{total.toLocaleString()}件<span className="xl-hide">を表示</span></button>
         )}
-        <button onClick={onClose} aria-label="閉じる" className="shrink-0 w-9 h-9 grid place-items-center rounded-full bg-ink-card text-ink-muted">
+        <button onClick={onClose} aria-label="閉じる" className="hit shrink-0 w-9 h-9 grid place-items-center rounded-full bg-ink-card text-ink-muted">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>

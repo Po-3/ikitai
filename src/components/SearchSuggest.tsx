@@ -4,7 +4,7 @@ import type { Spot } from '../types'
 import { distSq, fmtDist, fmtKm } from '../lib/geo'
 import { hasGoogleKey } from '../lib/google'
 import type { Bounds } from '../lib/mapEngine'
-import { dropRegistered, findDuplicate, MIN_QUERY, placeDetails, searchErrorMessage, suggestPlaces, type PlaceHit, type PlaceSuggestion } from '../lib/placeSearch'
+import { dropRegistered, findDuplicate, isExactName, MIN_QUERY, placeDetails, searchErrorMessage, suggestPlaces, type PlaceHit, type PlaceSuggestion } from '../lib/placeSearch'
 import { PREF_NAMES } from '../lib/prefNames'
 import { getSpots } from '../lib/store'
 import { showToast } from '../lib/toast'
@@ -52,6 +52,8 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   const [places, setPlaces] = useState<PlaceSuggestion[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // 失敗したあとの探し直し。押したときと、通信が戻ったときに増やす
+  const [again, setAgain] = useState(0)
   const [picking, setPicking] = useState('')
   const query = q.trim()
   const navigate = useNavigate()
@@ -78,8 +80,9 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
     const fit = () => {
       const el = list.current
       if (!el) return
-      const room = (vv?.height ?? window.innerHeight) - el.getBoundingClientRect().top - 64
-      setMaxH(Math.max(140, Math.min(room, window.innerHeight * 0.62)))
+      // 下のタブにも重ねない（地図の下端まで）
+      const bottom = Math.min(vv ? vv.height + vv.offsetTop : window.innerHeight, el.closest('[data-map]')?.getBoundingClientRect().bottom ?? Infinity)
+      setMaxH(Math.max(160, Math.min(bottom - el.getBoundingClientRect().top - 8, window.innerHeight * 0.7)))
     }
     fit()
     vv?.addEventListener('resize', fit)
@@ -103,7 +106,19 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
         .finally(() => { if (!dead) setLoading(false) })
     }, WAIT_MS)
     return () => { dead = true; window.clearTimeout(timer) }
-  }, [query]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, again]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!error) return
+    const retry = () => setAgain((n) => n + 1)
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [error])
+  const errorRow = error && (
+    <div className="px-4 py-2">
+      <p className="text-sm text-accent-red">{error}</p>
+      <button onClick={() => setAgain((n) => n + 1)} className="mt-1.5 h-10 px-4 rounded-full border border-ink-line text-sm font-medium text-accent-blue">もう一度探す</button>
+    </div>
+  )
 
   const pick = async (s: PlaceSuggestion) => {
     if (picking) return
@@ -131,8 +146,8 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
     <button key={s.id} className={rowClass} onClick={() => onOpenSpot(s.id)}>
       <GenreIcon genre={genreOf(s)} className="w-8 h-8" />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium leading-snug truncate">{s.name}</span>
-        <span className="block text-xs text-ink-muted truncate">{spotSub(s, d)}</span>
+        <span className="font-medium leading-snug line-clamp-2 break-words [text-wrap:balance]">{s.name}</span>
+        <span className="sub-line text-xs text-ink-muted">{spotSub(s, d)}</span>
       </span>
       <span className={`${badge} bg-accent-green/15 text-accent-greenText`}>登録済</span>
     </button>
@@ -145,26 +160,27 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
         <path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" />
       </svg>
       <span className="min-w-0 flex-1">
-        <span className="block font-medium leading-snug truncate">{p.name}</span>
-        <span className="block text-xs text-ink-muted truncate">{[p.meters != null ? fmtKm(p.meters / 1000) : '', p.sub].filter(Boolean).join(' ・ ')}</span>
+        <span className="font-medium leading-snug line-clamp-2 break-words [text-wrap:balance]">{p.name}</span>
+        <span className="sub-line text-xs text-ink-muted">{[p.meters != null ? fmtKm(p.meters / 1000) : '', p.sub].filter(Boolean).join(' ・ ')}</span>
       </span>
       {picking === p.id ? <Spinner className="w-4 h-4 shrink-0" />
         : <span className={`${badge} border border-accent-blue text-accent-blue`}>未登録</span>}
     </button>
   )
-  // 登録済みと未登録を1本にまとめ、近い順に並べる（距離が分からないものは後ろ）
+  // 登録済みと未登録を1本にまとめ、近い順に並べる（距離が分からないものは後ろ）。
+  // 打った言葉と名前がそのまま同じものは、離れていても先頭にする（「駅前の別の店」より、探している当の場所が先）
   const rows = [
-    ...shownMatches.map(({ s, d }) => ({ km: d != null ? Math.sqrt(d) * 111.32 : Infinity, el: spotRow(s, d) })),
-    ...places.map((p) => ({ km: p.meters != null ? p.meters / 1000 : Infinity, el: placeRow(p) })),
-  ].sort((a, b) => a.km - b.km)
+    ...shownMatches.map(({ s, d }) => ({ exact: isExactName(s.name, query), km: d != null ? Math.sqrt(d) * 111.32 : Infinity, el: spotRow(s, d) })),
+    ...places.map((p) => ({ exact: isExactName(p.name, query), km: p.meters != null ? p.meters / 1000 : Infinity, el: placeRow(p) })),
+  ].sort((a, b) => Number(b.exact) - Number(a.exact) || a.km - b.km)
 
   if (inline) {
     if (!hasGoogleKey || query.length < MIN_QUERY) return null
     return (
       <div className="border-b-4 border-ink" aria-live="polite">
         <p className={head}>未登録の場所（Googleマップ）</p>
-        {places.map(placeRow)}
-        {error && <p className={`${msg} !text-accent-red`}>{error}</p>}
+        {[...places].sort((a, b) => Number(isExactName(b.name, query)) - Number(isExactName(a.name, query))).map(placeRow)}
+        {errorRow}
         {!error && loading && places.length === 0 && <p className={`${msg} flex items-center gap-2`}><Spinner className="w-4 h-4" />探しています…</p>}
         {!error && !loading && places.length === 0 && (
           <p className={msg}>{matches.length > 0 || hidden > 0 ? '登録済みのもの以外は、見つかりませんでした。' : '見つかりませんでした。地名を足してみてください。'}</p>
@@ -177,33 +193,33 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
   if (!query) {
     if (!origin) return null
     return (
-      <div className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden">
-        <div ref={list} className="overflow-y-auto pb-2" style={{ maxHeight: maxH ?? '46vh' }}>
+      <div ref={list} style={{ maxHeight: maxH ?? '46vh' }} className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden flex flex-col">
+        <div className="flex-1 min-h-0 overflow-y-auto pb-2">
           <p className={head}>{origin.isMe ? '現在地から近い順' : '地図の中心から近い順'}</p>
           {near.length === 0 && <p className="px-4 pb-1 text-sm text-ink-muted">条件に合うスポットがありません。</p>}
           {near.map(({ s, d }) => spotRow(s, d))}
+          <p className="mt-2 px-4 pt-2 text-xs text-ink-muted border-t border-ink-line">言葉を入れると、未登録の場所も探して登録できます。</p>
         </div>
-        <p className="px-4 py-2 text-xs text-ink-muted border-t border-ink-line">言葉を入れると、未登録の場所も探して登録できます。</p>
       </div>
     )
   }
 
   return (
-    <div className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden" aria-live="polite">
-      <div ref={list} className="overflow-y-auto py-1" style={{ maxHeight: maxH ?? '46vh' }}>
+    <div ref={list} style={{ maxHeight: maxH ?? '46vh' }} className="mt-2 rounded-2xl bg-ink-soft border border-ink-line shadow-lg overflow-hidden flex flex-col" aria-live="polite">
+      <div className="flex-1 min-h-0 overflow-y-auto py-1">
         {rows.map((r) => r.el)}
         {matches.length > SHOW_MATCHES && (
           <button onClick={() => navigate('/list')} className="w-full text-left px-4 min-h-11 text-sm font-medium text-accent-blue active:bg-ink-card hover:bg-ink-card">登録済みの {matches.length.toLocaleString()}件をすべてリストで見る ›</button>
         )}
 
         {hasGoogleKey && query.length < MIN_QUERY && <p className={msg}>{MIN_QUERY}文字以上で、未登録の場所も探します。</p>}
-        {error && <p className={`${msg} !text-accent-red`}>{error}</p>}
+        {errorRow}
         {!error && loading && places.length === 0 && <p className={`${msg} flex items-center gap-2`}><Spinner className="w-4 h-4" />未登録の場所を探しています…</p>}
         {!error && !loading && hasGoogleKey && query.length >= MIN_QUERY && places.length === 0 && (
           <p className={msg}>{matches.length > 0 || hidden > 0 ? '未登録の場所は、ほかに見つかりませんでした。' : '見つかりませんでした。地名を足してみてください。'}</p>
         )}
+        <p className="mt-1 px-4 py-2 text-xs text-ink-muted border-t border-ink-line">「未登録」を選ぶと、地図で確かめてから登録できます。無ければ、地図の{PRESS}でも登録できます。</p>
       </div>
-      <p className="px-4 py-2 text-xs text-ink-muted border-t border-ink-line">「未登録」を選ぶと、場所を確かめてから登録できます。地図の{PRESS}でも、「{query}」の名前で登録できます。</p>
     </div>
   )
 }

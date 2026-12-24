@@ -55,6 +55,14 @@ body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
 }
+/* 見た目は小さいボタンでも、指で押せる範囲は44px以上にする（まわりへ見えない余白を足す） */
+.hit { position: relative; }
+.hit::after { content: ''; position: absolute; inset: -5px; }
+/* 名前の下の補足（距離・住所）。ふだんは1行、特大の文字では2行まで出す */
+.sub-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-text='xl'] .sub-line { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 特大の文字で幅が足りないときに省く、補いの言葉 */
+:root[data-text='xl'] .xl-hide { display: none; }
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
 .safe-t { padding-top: env(safe-area-inset-top); }
 .no-scrollbar::-webkit-scrollbar { display: none; }

@@ -87,11 +87,11 @@ function Editor({ spot, onDone }: { spot: Spot; onDone: () => void }) {
         </label>
       </div>
       <p className="text-xs text-ink-muted leading-relaxed">都道府県は、このアプリの中だけで使います。マイマップ用のKMLには出ず、レイヤは「地方」のままです。</p>
-      <div className="grid grid-cols-2 gap-2 pt-1">
+      <div className="sticky z-10 -bottom-4 -mx-5 px-5 pt-2 pb-4 bg-ink-soft grid grid-cols-2 gap-2">
         <button onClick={() => leave(onDone)} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
         <button onClick={() => void save()} className="rounded-xl py-3 font-medium text-white bg-accent-blue">保存</button>
       </div>
-      <button onClick={() => setConfirmDelete(true)} className="w-full py-2 text-sm text-accent-red">このスポットを消す</button>
+      <button onClick={() => setConfirmDelete(true)} className="w-full min-h-11 text-sm text-accent-red">このスポットを消す</button>
       {confirmDelete && (
         <ConfirmSheet
           title="このスポットを消しますか？"
@@ -110,7 +110,13 @@ const icon = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke
 const action = 'min-w-0 h-14 rounded-2xl text-xs font-medium flex flex-col items-center justify-center gap-0.5 active:opacity-70'
 const plain = `${action} bg-ink-card text-ink-text hover:bg-ink-line`
 
-function Body({ spot, onMap, onClose }: { spot: Spot; onMap: boolean; onClose: () => void }) {
+function Body({ spot, onMap, onClose, onEdit, panel }: {
+  spot: Spot; onMap: boolean; onClose: () => void
+  /** 編集を始めた（狭いシートを広げる） */
+  onEdit?: () => void
+  /** パソコンの横の画面。「一覧へ戻る」があるので、×は出さない */
+  panel?: boolean
+}) {
   const me = useMe()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
@@ -130,9 +136,9 @@ function Body({ spot, onMap, onClose }: { spot: Spot; onMap: boolean; onClose: (
             {[genre ?? '未分類', place, me && `ここから ${fmtDist(distSq(me, spot))}`].filter(Boolean).join(' ・ ')}
           </p>
         </div>
-        <button onClick={onClose} aria-label="閉じる" className="shrink-0 w-9 h-9 -mr-1 grid place-items-center rounded-full bg-ink-card text-ink-muted">
+        {!panel && <button onClick={onClose} aria-label="閉じる" className="shrink-0 hit w-9 h-9 -mr-1 grid place-items-center rounded-full bg-ink-card text-ink-muted">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-        </button>
+        </button>}
       </div>
       {editing ? (
         <div className="mt-3"><Editor spot={spot} onDone={() => setEditing(false)} /></div>
@@ -144,14 +150,14 @@ function Body({ spot, onMap, onClose }: { spot: Spot; onMap: boolean; onClose: (
               <svg {...icon}><path d="M3 11 21 3l-8 18-2.5-7.5L3 11Z" /></svg>ナビ
             </a>
             {!onMap && (
-              <button onClick={() => { showOnMap(spot.id); navigate('/map') }} className={plain}>
-                <svg {...icon}><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>地図で見る
+              <button onClick={() => { showOnMap(spot.id); navigate('/map') }} aria-label="地図で見る" className={plain}>
+                <svg {...icon}><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>地図
               </button>
             )}
             <a href={googleSearchUrl(spot.lat, spot.lng, spot.name)} target="_blank" rel="noreferrer" className={plain} aria-label="調べる（営業時間や写真をGoogleマップで見る）" title="営業時間や写真をGoogleマップで見る">
               <svg {...icon}><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3M11 8v6M8 11h6" /></svg>調べる
             </a>
-            <button onClick={() => setEditing(true)} className={plain}>
+            <button onClick={() => { setEditing(true); onEdit?.() }} className={plain}>
               <svg {...icon}><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" /></svg>編集
             </button>
           </div>
@@ -188,7 +194,8 @@ export function SpotModal({ spot, onClose }: { spot: Spot; onClose: () => void }
         onClick={(e) => e.stopPropagation()}
       >
         <Handle drag={drag} />
-        <div className="overflow-y-auto overscroll-contain px-5 pb-6 safe-b"><Body spot={spot} onMap={false} onClose={close} /></div>
+        <div className="overflow-y-auto overscroll-contain px-5 pb-4"><Body spot={spot} onMap={false} onClose={close} /></div>
+        <div className="shrink-0 safe-b" />
       </div>
     </div>
   )
@@ -201,12 +208,12 @@ export function SpotPanel({ spot, onClose }: { spot: Spot; onClose: () => void }
   return (
     <div data-sheet className="absolute inset-0 z-20 flex flex-col bg-ink-soft">
       <div className="shrink-0 px-2 py-2 border-b border-ink-line">
-        <button onClick={close} className="h-9 px-3 rounded-full text-sm font-medium text-accent-blue hover:bg-ink-card flex items-center gap-1.5">
+        <button onClick={close} className="h-10 px-3 rounded-full text-sm font-medium text-accent-blue hover:bg-ink-card flex items-center gap-1.5">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           一覧へ戻る
         </button>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4"><Body key={spot.id} spot={spot} onMap onClose={close} /></div>
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4"><Body key={spot.id} spot={spot} onMap panel onClose={close} /></div>
     </div>
   )
 }
@@ -221,11 +228,11 @@ export function SpotDock({ spot, onClose }: { spot: Spot; onClose: () => void })
     <div
       data-sheet
       ref={drag.sheetRef}
-      className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'max-h-[92%]' : 'max-h-[56%]'} flex flex-col bg-ink-soft rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg`}
+      className={`absolute left-0 right-0 bottom-0 z-20 ${tall ? 'max-h-[92%]' : 'max-h-[56%]'} flex flex-col bg-ink-soft rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.15)] mx-auto max-w-lg short:max-h-[92%] short:mx-0 short:left-3 short:right-auto short:w-[20rem]`}
       style={{ transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out, max-height 200ms ease-out' }}
     >
       <Handle drag={drag} tall={tall} />
-      <div className="overflow-y-auto overscroll-contain px-5 pb-4"><Body key={spot.id} spot={spot} onMap onClose={close} /></div>
+      <div className="overflow-y-auto overscroll-contain px-5 pb-4"><Body key={spot.id} spot={spot} onMap onEdit={() => setTall(true)} onClose={close} /></div>
     </div>
   )
 }

@@ -14,6 +14,7 @@ import { select } from '../lib/ui'
 import { useBackClose } from '../lib/useBackClose'
 import { useBottomSheetDrag } from '../lib/useBottomSheetDrag'
 import { useDialogFocus } from '../lib/useDialogFocus'
+import { useKeyboardBox } from '../lib/useKeyboardBox'
 
 const field = 'w-full rounded-xl bg-ink-card border border-ink-line px-3 py-2 text-base outline-none'
 
@@ -52,7 +53,7 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
   onCollapse: () => void
   /** 登録をやめる・登録し終えた */
   onClose: () => void
-  onSaved?: () => void
+  onSaved?: (s: Spot) => void
   /** パソコン用: 画面の下からではなく、地図の横の一覧の場所に出す（地図と、押した場所のピンを隠さない） */
   panel?: boolean
 }) {
@@ -69,6 +70,7 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
   const drag = useBottomSheetDrag(onCollapse)
   useBackClose(onCollapse)
   const box = useDialogFocus()
+  const kb = useKeyboardBox(!panel)
   // 名前が入っていればメモの末尾（日付のすぐ後ろ）から、無ければ名前から書き始められるようにする
   useEffect(() => {
     if (!at.name) { nameInput.current?.focus(); return }
@@ -78,28 +80,33 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
     el.setSelectionRange(el.value.length, el.value.length)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 続けて2回押しても、2件登録しない
+  const saving = useRef(false)
   const save = async () => {
+    if (saving.current) return
     const n = name.trim()
     if (!n) { showToast('名前を入れてください', 'error'); return }
     if (dup) { showToast('同じ名前のスポットが、この場所にもう登録されています', 'error'); return }
     const id = newId()
-    await saveSpot({
+    const spot: Spot = {
       id, name: n, lat: Number(at.lat.toFixed(6)), lng: Number(at.lng.toFixed(6)), region,
       memo: memo.trim(), addedAt: today(), ...(pref ? { pref } : {}),
       genre: genre || guessGenre(n), origin: 'app', seq: Date.now(), updatedAt: Date.now(),
-    })
+    }
+    saving.current = true
+    try { await saveSpot(spot) } catch { saving.current = false; showToast('保存できませんでした。もう一度お試しください', 'error'); return }
     showToast('登録しました', 'success')
-    onSaved?.()
+    onSaved?.(spot)
     onClose()
     select(id)
     void runPrefLookup()
   }
 
   return (
-    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : onCollapse} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1}>
+    <div className={panel ? 'absolute inset-0 z-30 flex flex-col bg-ink-soft' : 'fixed inset-0 z-50 bg-black/40 flex items-end'} onClick={panel ? undefined : onCollapse} role="dialog" aria-modal={!panel} aria-label={at.address ? 'この場所を登録' : 'ここを登録'} ref={box} tabIndex={-1} style={kb}>
       <div
         ref={panel ? undefined : drag.sheetRef}
-        className={panel ? 'w-full h-full flex flex-col' : 'w-full max-h-[88%] flex flex-col bg-ink-soft rounded-t-3xl mx-auto max-w-lg'}
+        className={panel ? 'w-full h-full flex flex-col' : `w-full ${kb.height != null ? 'max-h-full' : 'max-h-[88%]'} flex flex-col bg-ink-soft rounded-t-3xl mx-auto max-w-lg`}
         style={panel ? undefined : { transform: `translateY(${drag.offset}px)`, transition: drag.offset ? 'none' : 'transform 160ms ease-out' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -108,10 +115,10 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
             <div className="w-10 h-1 bg-ink-line rounded-full mx-auto" />
           </div>
         )}
-        <div className={`overflow-y-auto px-5 pb-6 safe-b space-y-3 ${panel ? 'pt-4' : ''}`}>
+        <div className={`min-h-0 overflow-y-auto px-5 pb-3 space-y-3 ${panel ? 'pt-4' : ''}`}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">{at.address ? 'この場所を登録' : 'ここを登録'}</h2>
-            <button onClick={onCollapse} className="shrink-0 h-9 px-3 -mr-1 rounded-full bg-ink-card text-sm font-medium text-accent-blue flex items-center gap-1 hover:bg-ink-line">
+            <button onClick={onCollapse} className="hit shrink-0 h-9 px-3 -mr-1 rounded-full bg-ink-card text-sm whitespace-nowrap font-medium text-accent-blue flex items-center gap-1 hover:bg-ink-line">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
               {panel ? '一覧へ戻る' : '地図を見る'}
             </button>
@@ -124,13 +131,13 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
             <div role="alert" className="rounded-xl border border-warn-line bg-warn-bg text-warn-text px-3 py-2.5 text-sm leading-relaxed">
               <p className="font-semibold">もう登録されています</p>
               <p className="mt-0.5">同じ名前のスポット「{dup.name}」が、この場所に登録済みです。別のスポットなら、名前を変えると登録できます。</p>
-              <button onClick={() => openSpot(dup.id)} className="mt-2 rounded-full px-3.5 h-9 text-sm font-medium bg-warn-solid text-white">登録済みのスポットを開く</button>
+              <button onClick={() => openSpot(dup.id)} className="mt-2 rounded-full px-4 h-11 text-sm font-medium bg-warn-solid text-white">登録済みのスポットを開く</button>
             </div>
           )}
           {similar && (
             <div className="rounded-xl border border-ink-line bg-ink-card px-3 py-2.5 text-sm leading-relaxed">
               <p>近くに、似た名前のスポットが登録済みです。別のスポットなら、このまま登録できます。</p>
-              <button onClick={() => openSpot(similar.id)} className="mt-1.5 text-left text-accent-blue font-medium break-words">
+              <button onClick={() => openSpot(similar.id)} className="mt-1 min-h-11 text-left text-accent-blue font-medium break-words">
                 {similar.name}（{fmtDist(distSq(at, similar))}先）を開く
               </button>
             </div>
@@ -161,7 +168,9 @@ export default function AddSpotSheet({ at, draft, onChange, onCollapse, onClose,
               </select>
             </label>
           </div>
-          <div className="grid grid-cols-2 gap-2 pt-1">
+        </div>
+        <div className={panel ? 'shrink-0 px-5 pt-2 pb-4' : 'shrink-0 px-5 pt-2 safe-b'}>
+          <div className={`grid grid-cols-2 gap-2 ${panel ? '' : 'pb-4'}`}>
             <button onClick={() => replaceDraft(onClose)} className="rounded-xl py-3 font-medium text-ink-muted border border-ink-line">やめる</button>
             <button onClick={() => void save()} disabled={!!dup} className="rounded-xl py-3 font-medium text-white bg-accent-blue disabled:opacity-40">登録</button>
           </div>

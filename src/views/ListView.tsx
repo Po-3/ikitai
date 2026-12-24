@@ -1,13 +1,15 @@
+import { useNavigate } from 'react-router-dom'
 import FilterBar, { SortChip } from '../components/FilterBar'
 import Screen from '../components/Screen'
 import SpotList from '../components/SpotList'
 import { useFiltered, useFilters } from '../lib/filters'
-import { select } from '../lib/ui'
+import { askSearchOnMap, select } from '../lib/ui'
 
 /** リスト（スマホ用。パソコンでは、地図の横に同じ一覧が出る） */
 export default function ListView() {
   const list = useFiltered()
   const f = useFilters()
+  const navigate = useNavigate()
   return (
     <Screen>
       <div className="h-full flex flex-col">
@@ -18,7 +20,7 @@ export default function ListView() {
             <SortChip />
           </div>
         </div>
-        <SpotList list={list} onPick={select} resetKey={f} remember="list" />
+        <SpotList list={list} onPick={select} resetKey={f} remember="list" onSearchMap={() => { askSearchOnMap(); navigate('/map') }} />
       </div>
     </Screen>
   )

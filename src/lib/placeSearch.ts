@@ -182,6 +182,9 @@ export function findDuplicate(at: Named, spots: Spot[]): Spot | undefined {
   return best
 }
 
+/** 打った言葉と、名前がそのまま同じか（全角・半角や空白の違いは無視する） */
+export const isExactName = (name: string, query: string) => norm(name) === norm(query)
+
 /** 候補のうち、もう登録してある場所を外す（同じ店を、登録済みと候補の2か所に出さないため）。
  *  候補には位置が付いていないので、登録済みと同じ名前の候補だけ位置を取り寄せて、近さで確かめる。
  *  名前が同じでも離れた別の場所なら残す。取り寄せた位置は、その候補を選んだときにそのまま使う */

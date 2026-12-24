@@ -16,12 +16,12 @@ function ChipSelect({ label, text, on, value, onChange, children, quiet }: {
   quiet?: boolean
 }) {
   return (
-    <label className={`relative shrink-0 h-9 rounded-full pl-3 pr-2 text-sm flex items-center gap-0.5 focus-within:ring-2 focus-within:ring-accent-blue/60 ${
+    <label className={`relative shrink-0 h-10 rounded-full pl-3.5 pr-2.5 text-sm flex items-center gap-0.5 focus-within:ring-2 focus-within:ring-accent-blue/60 ${
       quiet ? 'text-accent-blue font-medium' : on ? 'bg-accent-blue text-white font-medium shadow-sm' : 'bg-ink-soft border border-ink-line shadow-sm hover:bg-ink-card'}`}
     >
       <span className="whitespace-nowrap" aria-hidden="true">{text}</span>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="opacity-70" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-base text-ink-text bg-ink-soft">{children}</select>
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="absolute -inset-y-0.5 inset-x-0 w-full h-11 opacity-0 cursor-pointer text-base text-ink-text bg-ink-soft">{children}</select>
     </label>
   )
 }
@@ -90,8 +90,8 @@ export default function FilterBar({ placeholder = '名前・メモで検索', on
   }, [])
 
   return (
-    <div className="space-y-2">
-      <label className="flex items-center gap-2 h-11 rounded-full bg-ink-soft border border-ink-line px-4 shadow-sm focus-within:border-accent-blue focus-within:ring-2 focus-within:ring-accent-blue/30">
+    <div className={children ? 'space-y-2' : 'space-y-2 short:space-y-0 short:flex short:items-center short:gap-2'}>
+      <label className="short:flex-1 short:min-w-0 flex items-center gap-2 h-11 rounded-full bg-ink-soft border border-ink-line px-4 shadow-sm focus-within:border-accent-blue focus-within:ring-2 focus-within:ring-accent-blue/30">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-ink-muted shrink-0" aria-hidden="true">
           <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
         </svg>
@@ -110,15 +110,15 @@ export default function FilterBar({ placeholder = '名前・メモで検索', on
           className="flex-1 min-w-0 bg-transparent focus-visible:outline-none text-base placeholder:text-ink-muted"
         />
         {f.q && (
-          <button onClick={() => setFilters({ q: '' })} aria-label="検索語を消す" className="shrink-0 w-7 h-7 -mr-2 grid place-items-center rounded-full text-ink-muted">
+          <button onClick={() => setFilters({ q: '' })} aria-label="検索語を消す" className="shrink-0 w-11 h-11 -mr-4 grid place-items-center rounded-full text-ink-muted">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         )}
       </label>
       {children}
-      <div className={`flex gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3 py-0.5 ${children ? 'hidden' : ''}`}>
+      <div className={`flex gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3 py-0.5 short:mx-0 short:px-0 short:shrink-0 ${children ? 'hidden' : ''}`}>
         {activeCount(f) > 0 && (
-          <button onClick={clearFacets} aria-label="絞り込みを解除" title="絞り込みを解除" className="shrink-0 w-9 h-9 rounded-full bg-ink-soft border border-ink-line shadow-sm grid place-items-center text-ink-muted hover:bg-ink-card">
+          <button onClick={clearFacets} aria-label="絞り込みを解除" title="絞り込みを解除" className="shrink-0 w-10 h-10 rounded-full bg-ink-soft border border-ink-line shadow-sm grid place-items-center text-ink-muted hover:bg-ink-card">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         )}

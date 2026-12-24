@@ -14,8 +14,9 @@ export interface Bounds { west: number; south: number; east: number; north: numb
 
 export interface MapEngine {
   setDots(dots: Dot[]): void
-  /** 選んだスポットにピンを立てる（name は、ピンの上の吹き出しに出す名前。genre は、中に入れる絵）。null で外す */
-  select(c: LngLat | null, name?: string, genre?: string): void
+  /** 選んだスポットにピンを立てる（name は、ピンの上の吹き出しに出す名前。genre は、中に入れる絵）。null で外す。
+   *  fresh は、まだ登録していない場所の印。登録済みの赤と見分けられるよう、グレーで描く */
+  select(c: LngLat | null, name?: string, genre?: string, fresh?: boolean): void
   setMe(c: LngLat | null): void
   /** offsetY: 目的地を画面中央から縦にずらす量(px)。負の値で上へ（下のシートに隠れないようにする） */
   flyTo(c: LngLat, zoom?: number, offsetY?: number): void
@@ -45,6 +46,8 @@ export interface MapOptions {
 
 // 点の色。現在地の青い丸・Googleの店の印（橙・青・緑・灰）と見分けがつくよう、アプリのアイコンのハートの色にする
 const SPOT = '#d62854'
+// まだ登録していない場所のピン。Googleの店の印（薄い灰色）に紛れないよう、濃いグレーにする
+const FRESH = '#5b6068'
 const SPOT_HALO = 'rgba(214,40,84,.2)'
 // スポットのピン（画びょう）。40×48 の中に描き、針の先（20,48）がその場所を指す
 const HEAD = { x: 20, y: 15, r: 13.2 }
@@ -115,6 +118,7 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
   let pin: LngLat | null = null
   let pinName = ''
   let pinGenre: string | undefined
+  let pinFresh = false
   let me: LngLat | null = null
   // 描いた名前の場所（スポットの位置からのずれ）。名前を押しても、そのスポットを開けるようにする
   let named: { it: Item; x0: number; y0: number; x1: number; y1: number }[] = []
@@ -135,8 +139,8 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
 
   // 画びょうの絵。影つきで毎回描くと重いので、ジャンルと大きさごとに1回だけ描いて使い回す
   const SPRITE_PAD = 6
-  const sprite = (genre: string | undefined, k: number, ratio: number) => {
-    const key = `${genre ?? ''}|${k}|${ratio}`
+  const sprite = (genre: string | undefined, k: number, ratio: number, fresh: boolean) => {
+    const key = `${genre ?? ''}|${k}|${ratio}|${fresh}`
     let c = sprites.get(key)
     if (c) return c
     c = document.createElement('canvas')
@@ -157,7 +161,8 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     // 針と、丸みのある頭
     g.strokeStyle = '#55565c'; g.lineWidth = 2.8; g.stroke(needle)
     const shade = g.createRadialGradient(15, 8, 1, HEAD.x, HEAD.y, HEAD.r + 1.8)
-    shade.addColorStop(0, '#f2587f'); shade.addColorStop(0.6, SPOT); shade.addColorStop(1, '#b81d45')
+    const [light, base, deep] = fresh ? ['#8b9098', FRESH, '#43474d'] : ['#f2587f', SPOT, '#b81d45']
+    shade.addColorStop(0, light); shade.addColorStop(0.6, base); shade.addColorStop(1, deep)
     head(HEAD.r); g.fillStyle = shade; g.fill()
     // ジャンルの絵（24×24）を、頭の中央に入れる
     g.translate(HEAD.x - 12 * 0.72, HEAD.y - 12 * 0.72)
@@ -167,15 +172,15 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     sprites.set(key, c)
     return c
   }
-  const drawPin = (g: CanvasRenderingContext2D, x: number, y: number, genre: string | undefined, k: number, ratio: number) => {
-    const c = sprite(genre, k, ratio)
+  const drawPin = (g: CanvasRenderingContext2D, x: number, y: number, genre: string | undefined, k: number, ratio: number, fresh = false) => {
+    const c = sprite(genre, k, ratio, fresh)
     g.drawImage(c, x - 20 * k - SPRITE_PAD, y - 48 * k - SPRITE_PAD, c.width / ratio, c.height / ratio)
   }
 
   // 名前の吹き出し。(x, tip) が尻尾の先。動かしている間も毎回描くので、重いぼかしの影は使わない
   const BUBBLE = { h: 24, pad: 9, r: 8 }
   const tailX = (x: number, x0: number, w: number) => Math.max(x0 + BUBBLE.r + 5, Math.min(x0 + w - BUBBLE.r - 5, x))
-  const drawBubble = (g: CanvasRenderingContext2D, b: { x: number; tip: number; x0: number; y0: number; w: number; h: number; text: string }, dark: boolean, edge = 1.5) => {
+  const drawBubble = (g: CanvasRenderingContext2D, b: { x: number; tip: number; x0: number; y0: number; w: number; h: number; text: string }, dark: boolean, edge = 1.5, fresh = false) => {
     const { x, tip, x0, y0, w, h, text } = b
     const r = BUBBLE.r, base = y0 + h, cx = tailX(x, x0, w)
     // 角の丸い四角と、下向きの尻尾を、ひと続きの線で描く
@@ -191,9 +196,9 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     g.translate(0, 1)
     g.strokeStyle = 'rgba(0,0,0,.14)'; g.lineWidth = edge + 3; g.stroke(shape)
     g.restore()
-    g.fillStyle = dark ? '#2a1a20' : '#ffffff'; g.fill(shape)
-    g.strokeStyle = SPOT; g.lineWidth = edge; g.stroke(shape)
-    g.fillStyle = dark ? '#ffb3c5' : '#a01038'
+    g.fillStyle = dark ? (fresh ? '#232428' : '#2a1a20') : '#ffffff'; g.fill(shape)
+    g.strokeStyle = fresh ? (dark ? '#9aa0a8' : FRESH) : SPOT; g.lineWidth = edge; g.stroke(shape)
+    g.fillStyle = fresh ? (dark ? '#e3e5e8' : '#3c4046') : dark ? '#ffb3c5' : '#a01038'
     g.textAlign = 'center'; g.textBaseline = 'middle'
     g.fillText(text, x0 + w / 2, y0 + h / 2 + 0.5)
   }
@@ -364,10 +369,10 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
     }
     // 選んだスポットのピン（先端がその場所を指す）と、その名前
     if (pickedAt) {
-      drawPin(g, pickedAt[0], pickedAt[1], pinGenre, pickedK, ratio)
+      drawPin(g, pickedAt[0], pickedAt[1], pinGenre, pickedK, ratio, pinFresh)
       if (pickedBubble) {
         g.font = pickedFont
-        drawBubble(g, pickedBubble, dark, 2.5)
+        drawBubble(g, pickedBubble, dark, 2.5, pinFresh)
         const b = pickedBubble
         if (picked) named.push({ it: picked, x0: b.x0 - pickedAt[0], y0: b.y0 - pickedAt[1], x1: b.x0 + b.w - pickedAt[0], y1: b.y0 + b.h - pickedAt[1] })
       }
@@ -474,7 +479,7 @@ export async function createMap(o: MapOptions): Promise<MapEngine> {
       cache.clear()
       draw()
     },
-    select: (c, name = '', genre) => { pin = c; pinName = name; pinGenre = genre; draw() },
+    select: (c, name = '', genre, fresh = false) => { pin = c; pinName = name; pinGenre = genre; pinFresh = fresh; draw() },
     setMe: (c) => { me = c; draw() },
     flyTo: (c, zoom, offsetY = 0) => {
       const cur = map.getZoom() ?? o.zoom

@@ -15,6 +15,10 @@ export function select(id: string | null) {
   selected = id
   emit()
 }
+// リストで見つからなかった言葉を、地図の検索で探し直す合図（地図の画面が開いたときに1回だけ受け取る）
+let searchAsked = false
+export const askSearchOnMap = () => { searchAsked = true }
+export const takeSearchAsk = () => { const on = searchAsked; searchAsked = false; return on }
 /** リストなどから「地図で見る」。選んだうえで、地図をその場所へ動かす */
 export function showOnMap(id: string) {
   selected = id

@@ -3,6 +3,7 @@ import { activeCount, queryTokens, resetFilters, useFilters } from '../lib/filte
 import { distSq, fmtDist } from '../lib/geo'
 import { genreOf } from '../lib/genre'
 import { fmtDate, memoPreview } from '../lib/memoParse'
+import { MIN_QUERY } from '../lib/placeSearch'
 import { PREF_NAMES } from '../lib/prefNames'
 import { useMe } from '../lib/store'
 import type { Spot } from '../types'
@@ -42,7 +43,7 @@ const remembered = new Map<string, { key: unknown; limit: number; top: number }>
  * スポットの一覧。スマホの「リスト」・地図の「この範囲」と、パソコンの地図の横の一覧で同じものを使う。
  * 数千件を一度に並べると重いので、下まで来たら続きを出す。
  */
-export default function SpotList({ list, onPick, selectedId, header, resetKey, remember, from, empty }: {
+export default function SpotList({ list, onPick, selectedId, header, resetKey, remember, from, empty, onSearchMap }: {
   list: Spot[]
   onPick: (id: string) => void
   selectedId?: string | null
@@ -56,6 +57,8 @@ export default function SpotList({ list, onPick, selectedId, header, resetKey, r
   from?: { lat: number; lng: number } | null
   /** 1件も無いときに、案内の代わりに出すもの */
   empty?: ReactNode
+  /** 登録の中に無かった言葉を、地図で探す（スマホの「リスト」用） */
+  onSearchMap?: () => void
 }) {
   const me = useMe()
   const base = from ?? me
@@ -93,7 +96,10 @@ export default function SpotList({ list, onPick, selectedId, header, resetKey, r
       {header}
       {list.length === 0 ? (empty ?? (
         <div className="text-center py-14 px-6">
-          <p className="text-ink-muted text-sm">条件に合うスポットがありません。</p>
+          <p className="text-ink-muted text-sm text-balance">{f.q.trim() ? '登録済みのスポットには見つかりません。' : '条件に合うスポットがありません。'}</p>
+          {onSearchMap && f.q.trim().length >= MIN_QUERY && (
+            <button onClick={onSearchMap} className="mt-4 mx-auto block max-w-full min-h-11 px-5 py-2 rounded-full bg-accent-blue text-white text-sm font-medium break-words">「{f.q.trim()}」を地図で探して登録</button>
+          )}
           {(activeCount(f) > 0 || !!f.q) && (
             <button onClick={resetFilters} className="mt-4 h-11 px-5 rounded-full border border-ink-line text-sm font-medium text-accent-blue">検索と絞り込みを解除</button>
           )}

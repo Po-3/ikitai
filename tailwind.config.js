@@ -8,6 +8,8 @@ export default {
   future: { hoverOnlyWhenSupported: true },
   theme: {
     extend: {
+      // 横向きのスマホなど、高さが足りないとき
+      screens: { short: { raw: '(max-height: 480px)' } },
       colors: {
         ink: {
           DEFAULT: v('ink'), // ページ背景
