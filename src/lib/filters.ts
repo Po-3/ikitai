@@ -49,6 +49,23 @@ export function findMatches(text: string, tokens: string[]): [number, number][] 
   return out
 }
 
+// 文字の種類。種類が変わるところを、言葉の切れ目とみなす
+const kindOf = (ch: string | undefined) => !ch ? '' : /[ァ-ヺー]/.test(ch) ? 'kata' : /[ぁ-ゖ]/.test(ch) ? 'hira' : /[a-z0-9]/i.test(ch) ? 'latin' : /[\u3400-\u9fff々]/.test(ch) ? 'kanji' : ''
+
+/** 検索の言葉が、名前にどれだけしっかり当たっているか。大きいほど先に出す。
+ *  言葉ごとに、名前の中の言葉の頭に当たれば2（「喫茶ベル」の「ベル」）、途中なら1（「ラベル」）、メモなどだけなら0。
+ *  ひらがなとカタカナを区別しないので、「ベル」はメモの「食べる」「選べる」にも当たる。それらに埋もれないようにする */
+export function nameRank(name: string, tokens: string[]): number {
+  // カタカナの言葉に形の同じひらがな（へ・べ・ぺ）が混ざった名前は、カタカナに揃えてから切れ目を見る
+  const n = name.normalize('NFKC').replace(/([ァ-ヺー])([へべぺ])/g, (_, a: string, b: string) => a + String.fromCharCode(b.charCodeAt(0) + 0x60))
+  let rank = 0
+  for (const t of tokens) {
+    const hits = findMatches(n, [t])
+    if (hits.length) rank += hits.some(([i]) => !kindOf(n[i - 1]) || kindOf(n[i - 1]) !== kindOf(n[i])) ? 2 : 1
+  }
+  return rank
+}
+
 // スポットごとの検索対象（名前・メモ・都道府県・地方・ジャンル）。中身が変わるまで作り直さない
 const hayCache = new WeakMap<Spot, string>()
 function haystack(s: Spot): string {
@@ -78,6 +95,11 @@ export function applyFilters(spots: Spot[], f: Filters, me: Me | null): Spot[] {
     // 登録の新しい順（日付が読み取れなかったものは後ろ）
     // 同じ日のものは、あとから登録したほう（マイマップのレイヤでは、下にあるほう）を先にする
     out.sort((a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? '') || b.seq - a.seq)
+  }
+  // 検索中は、名前に当たったものを先にする（同じ当たり方の中では、上の並び順のまま）
+  if (tokens.length) {
+    const r = new Map(out.map((s) => [s, nameRank(s.name, tokens)]))
+    out.sort((a, b) => r.get(b)! - r.get(a)!)
   }
   return out
 }

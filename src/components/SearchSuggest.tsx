@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { Spot } from '../types'
+import { nameRank, queryTokens } from '../lib/filters'
 import { distSq, fmtDist, fmtKm } from '../lib/geo'
 import { hasGoogleKey } from '../lib/google'
 import type { Bounds } from '../lib/mapEngine'
@@ -64,11 +65,15 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
     return matches.map((s) => ({ s, d: distSq(origin, s) })).sort((a, b) => a.d - b.d).slice(0, SHOW_NEAR)
   }, [query, matches, origin])
 
-  // 言葉に合う登録済みのスポット。基準の場所が分かるときは、近いものから選んで距離も出す
+  // 言葉に合う登録済みのスポット。名前に当たったものを先に選び、その中では（基準の場所が分かるときは）近いものから選んで距離も出す。
+  // 近さだけで選ぶと、近所のスポットのメモに当たったもので3件が埋まり、離れた場所の、名前に当たったスポットが出なくなる
   const shownMatches = useMemo(() => {
     if (!query) return []
-    if (!origin) return matches.slice(0, SHOW_MATCHES).map((s) => ({ s, d: undefined as number | undefined }))
-    return matches.map((s) => ({ s, d: distSq(origin, s) as number | undefined })).sort((a, b) => a.d! - b.d!).slice(0, SHOW_MATCHES)
+    const tokens = queryTokens(query)
+    return matches
+      .map((s) => ({ s, rank: nameRank(s.name, tokens), d: origin ? distSq(origin, s) : undefined }))
+      .sort((a, b) => b.rank - a.rank || (a.d ?? 0) - (b.d ?? 0))
+      .slice(0, SHOW_MATCHES)
   }, [query, matches, origin])
 
   // 一覧の高さを、文字入力の画面（キーボード）に隠れない範囲に収める。
@@ -170,11 +175,12 @@ export default function SearchSuggest({ q, matches, origin, getBias, onOpenSpot,
     </button>
   )
   // 登録済みと未登録を1本にまとめ、近い順に並べる（距離が分からないものは後ろ）。
-  // 打った言葉と名前がそのまま同じものは、離れていても先頭にする（「駅前の別の店」より、探している当の場所が先）
+  // 打った言葉と名前がそのまま同じものは、離れていても先頭にする（「駅前の別の店」より、探している当の場所が先）。
+  // その次に、名前に当たった登録済みのスポットを出す（自分で登録した場所が、近くの未登録の店の下に隠れないように）
   const rows = [
-    ...shownMatches.map(({ s, d }) => ({ exact: isExactName(s.name, query), km: d != null ? Math.sqrt(d) * 111.32 : Infinity, el: spotRow(s, d) })),
-    ...places.map((p) => ({ exact: isExactName(p.name, query), km: p.meters != null ? p.meters / 1000 : Infinity, el: placeRow(p) })),
-  ].sort((a, b) => Number(b.exact) - Number(a.exact) || a.km - b.km)
+    ...shownMatches.map(({ s, d, rank }) => ({ exact: isExactName(s.name, query), rank, km: d != null ? Math.sqrt(d) * 111.32 : Infinity, el: spotRow(s, d) })),
+    ...places.map((p) => ({ exact: isExactName(p.name, query), rank: 0, km: p.meters != null ? p.meters / 1000 : Infinity, el: placeRow(p) })),
+  ].sort((a, b) => Number(b.exact) - Number(a.exact) || b.rank - a.rank || a.km - b.km)
 
   if (inline) {
     if (!hasGoogleKey || query.length < MIN_QUERY) return null
